@@ -21,7 +21,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from diagrams import Cluster, Diagram, Edge
+from diagrams import Cluster, Diagram, Edge, Node
 from diagrams.custom import Custom
 from diagrams.generic.storage import Storage
 from diagrams.k8s.compute import Deploy
@@ -65,6 +65,7 @@ EDGE = {"fontname": FONT, "fontsize": "13", "fontcolor": "#343a40", "color": INK
 
 # ----------------------------------------------------------------------------- helpers
 GROUP_SIZE = {"value": 17}
+EDGE_SIZE = {"value": 13}  # diagrams.Edge sets its own fontsize, so pass it per edge
 
 
 def group(label: str, color: str, dashed: bool = False, filled: bool = True) -> Cluster:
@@ -86,23 +87,29 @@ def brand(label: str, name: str) -> Custom:
 
 
 def flow(label: str = "", **kw) -> Edge:
-    return Edge(label=label, **kw)
+    return Edge(label=label, fontsize=str(EDGE_SIZE["value"]), **kw)
 
 
 def soft(label: str = "", **kw) -> Edge:
     """Control, fallback or optional relation."""
-    return Edge(label=label, style="dashed", color=MUTED, fontcolor=MUTED, **kw)
+    return Edge(label=label, style="dashed", color=MUTED, fontcolor=MUTED, fontsize=str(EDGE_SIZE["value"]), **kw)
 
 
-def render(name: str, title: str, build, graph: dict | None = None, text_size: int = 14) -> None:
+def render(name: str, title: str, build, graph: dict | None = None, text_size: int = 14,
+           icon_scale: float = 1.0) -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     GROUP_SIZE["value"] = text_size + 4
+    EDGE_SIZE["value"] = text_size - 2
     target = OUT / name
+    # diagrams sizes icon nodes as 1.4" wide x 1.9" tall (icon + label); scale both
+    default_height = Node._height
+    Node._height = default_height * icon_scale + (0.4 if icon_scale > 1 else 0)  # room for the label
     with Diagram(title, filename=str(target), outformat="svg", show=False, direction="LR",
                  graph_attr={**GRAPH, "fontsize": str(text_size * 2), **(graph or {})},
-                 node_attr={**NODE, "fontsize": str(text_size)},
+                 node_attr={**NODE, "fontsize": str(text_size), "width": str(1.4 * icon_scale)},
                  edge_attr={**EDGE, "fontsize": str(text_size - 1)}):
         build()
+    Node._height = default_height
     sketchify(target.with_suffix(".svg"), target.with_suffix(".png"))
     print(f"Wrote {target.with_suffix('.png')}")
 
@@ -302,7 +309,7 @@ def cicd() -> None:
 if __name__ == "__main__":
     # Landscape like the original docs/architecture.png: about 1.9 : 1
     render("architecture", "Hybrid RS · real-time streaming & hybrid recommender platform", platform,
-           {"nodesep": "0.5", "ranksep": "1.6"}, text_size=15)
+           {"nodesep": "0.3", "ranksep": "1.0"}, text_size=22, icon_scale=1.8)
     render("pipeline-serving", "Serving · one basket change", serving, text_size=18)
     render("pipeline-streaming", "Streaming · events into the cart store", streaming, text_size=18)
     render("pipeline-elt", "Daily lakehouse ELT", elt, text_size=18)
