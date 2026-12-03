@@ -67,10 +67,10 @@ EDGE = {"fontname": FONT, "fontsize": "13", "fontcolor": "#343a40", "color": INK
 GROUP_SIZE = {"value": 17}
 
 
-def group(label: str, color: str, dashed: bool = False) -> Cluster:
+def group(label: str, color: str, dashed: bool = False, filled: bool = True) -> Cluster:
     stroke, fill = PALETTE[color]
     return Cluster(label, graph_attr={
-        "bgcolor": fill, "pencolor": stroke, "penwidth": "2",
+        "bgcolor": fill if filled else "transparent", "pencolor": stroke, "penwidth": "2",
         "style": "rounded,dashed" if dashed else "rounded",
         "fontname": FONT, "fontsize": str(GROUP_SIZE["value"]), "fontcolor": stroke,
         "labeljust": "l", "margin": "26",
@@ -109,62 +109,73 @@ def render(name: str, title: str, build, graph: dict | None = None, text_size: i
 
 # ----------------------------------------------------------------------------- 1. platform
 def platform() -> None:
-    """One icon per component, grouped by the folder that owns it."""
-    users = Users("shoppers &\noperators")
+    """Data flows left to right: sources and training feed the feature store, which the
+    API serves to the clients on the right. One icon per component.
 
-    with group("apps/web · apps/dashboard", "blue"):
-        web = React("React storefront\n:3000")
-        dash = brand("Streamlit dashboard\n:8501", "streamlit")
-
-    with group("apps/streaming", "yellow"):
-        producer = Python("kaggle_stream_producer\nview → cart → purchase")
-        kafka = Kafka("Kafka\necom.events.raw")
-        consumer = Server("cart_session_consumer")
-
-    with group("apps/api · serving", "violet"):
-        api = FastAPI("FastAPI gateway\nhybrid alpha 0.6 / 0.4")
-
-    with group("feature store", "red"):
-        redis = Redis("Redis\ncarts · rules · NCF top-K")
-
-    with group("pipelines/ · lakehouse & ELT", "green"):
-        raw = brand("online_retail.csv", "kaggle")
-        lake = brand("data/lakehouse\nParquet", "apacheparquet")
-        pg = Postgresql("Postgres\nonline_retail")
-        dbt = Dbt("dbt\nstaging → marts")
-        airflow = Airflow("Airflow\ndaily ELT · weekly retrain")
-
-    with group("pipelines/training · MLOps", "teal"):
-        fpg = brand("FP-Growth\nmlxtend + pandas", "pandas")
-        ncf = brand("NCF trainer\nPyTorch", "pytorch")
-        models = Storage("data/models\nrules.json · ncf.pt")
-        sync = Python("sync_redis_store")
-
-    with group("infra/ · delivery", "grey"):
+    Edges written with `<<` keep the arrow on the request direction (client → API → Redis)
+    while ranking the nodes left to right, so the picture stays wide instead of tall."""
+    with group("CI/CD · infra/Jenkinsfile", "grey"):
         jenkins = Jenkins("Jenkins\n9 stages")
-        docker = Docker("docker compose")
-        k8s = Deploy("Kubernetes\nKustomize + HPA")
+        pytest = brand("pytest\n18 tests", "pytest")
+        docker = Docker("Docker images\napi · web")
 
-    users >> flow("browse, add to basket") >> web
-    users >> dash
-    web >> flow("REST /cart /recommend") >> api
-    dash >> api
-    api >> flow("O(1) GET · HGETALL") >> redis
-    api >> soft("fallback", constraint="false") >> models
+    with group("Platform · docker compose / Kubernetes (recsys-platform)", "violet", dashed=True, filled=False):
+        with group("Lakehouse & ELT · pipelines/", "green"):
+            raw = brand("online_retail.csv\nUCI / Kaggle", "kaggle")
+            lake = brand("data/lakehouse\nParquet", "apacheparquet")
+            pg = Postgresql("Postgres")
+            dbt = Dbt("dbt\nstaging → marts")
 
+        with group("MLOps · pipelines/training", "teal"):
+            airflow = Airflow("Airflow\ndaily ELT · weekly retrain")
+            fpg = brand("FP-Growth\nmlxtend", "pandas")
+            ncf = brand("NCF trainer\nPyTorch", "pytorch")
+            models = Storage("data/models\nrules.json · ncf.pt")
+
+        with group("Streaming · apps/streaming", "yellow"):
+            producer = Python("Stream producer\nview → cart → purchase")
+            kafka = Kafka("Kafka\necom.events.raw")
+            consumer = Server("Cart session consumer\nTTL 3600 s")
+
+        with group("Serving · apps/api", "red"):
+            redis = Redis("Redis feature store\ncarts · rules · NCF top-K")
+            api = FastAPI("FastAPI gateway :8000\nhybrid 0.6 cart / 0.4 user")
+
+    with group("Client & presentation", "blue"):
+        web = React("React storefront :3000\napps/web")
+        dash = brand("Streamlit dashboard :8501\napps/dashboard", "streamlit")
+        users = Users("Shoppers & operators")
+
+    # Lakehouse & ELT
     raw >> flow("ingest") >> lake
-    raw >> soft("seed") >> pg >> dbt
+    raw >> soft("seed") >> pg >> flow("read") >> dbt
+    airflow >> soft("01:00 daily ELT") >> dbt
+
+    # Retraining & feature store sync
+    airflow >> soft("Sun 02:00 retrain") >> [fpg, ncf]
+    lake >> flow("baskets") >> fpg
+    lake >> flow("interactions") >> ncf
+    fpg >> flow("rules.json") >> models
+    ncf >> flow("ncf_model.pt") >> models
+    models >> flow("sync_redis_store") >> redis
+
+    # Streaming
     lake >> soft("replay") >> producer
-    producer >> flow("key = user_id") >> kafka >> consumer >> flow("HSET cart, TTL 3600 s") >> redis
+    producer >> flow("key = user_id") >> kafka >> flow("events") >> consumer
+    consumer >> flow("HSET cart, TTL 3600 s") >> redis
 
-    lake >> fpg >> models
-    lake >> ncf >> models
-    models >> sync >> flow("pipelined SET") >> redis
-    airflow >> soft("01:00 daily") >> dbt
-    airflow >> soft("Sun 02:00") >> fpg
+    # Serving and clients (arrows point along the request)
+    redis << flow("O(1) lookups") << api
+    api << flow("REST /cart /recommend") << web
+    api << dash
+    web << flow("browse / add to basket") << users
+    dash << users
 
-    jenkins >> flow("build images") >> docker >> flow("rollout") >> k8s
-    k8s >> soft("runs", constraint="false") >> api
+    # CI/CD above the platform
+    kafka >> Edge(style="invis") >> jenkins
+    jenkins >> flow("1. test gate") >> pytest >> flow("2. build") >> docker
+    docker >> flow("3. deploy", constraint="false") >> api
+    docker >> flow("deploy UI", constraint="false") >> web
 
 
 # ----------------------------------------------------------------------------- 2. serving
@@ -290,8 +301,8 @@ def cicd() -> None:
 
 if __name__ == "__main__":
     # Landscape like the original docs/architecture.png: about 1.9 : 1
-    render("architecture", "Hybrid RS · architecture", platform,
-           {"ratio": "0.52", "ranksep": "1.4", "nodesep": "0.35"}, text_size=18)
+    render("architecture", "Hybrid RS · real-time streaming & hybrid recommender platform", platform,
+           {"nodesep": "0.5", "ranksep": "1.6"}, text_size=15)
     render("pipeline-serving", "Serving · one basket change", serving, text_size=18)
     render("pipeline-streaming", "Streaming · events into the cart store", streaming, text_size=18)
     render("pipeline-elt", "Daily lakehouse ELT", elt, text_size=18)
