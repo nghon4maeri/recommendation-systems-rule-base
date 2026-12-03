@@ -10,9 +10,9 @@ from typing import Any, Dict, Generator, List, Optional
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.app.main import app
-import backend.app.main as main_module
-from backend.app.services.recommender import HybridRecommenderService
+from apps.api.main import app
+import apps.api.main as main_module
+from apps.api.recommender import HybridRecommenderService
 
 
 class MockRedis:

@@ -16,12 +16,12 @@ Trước khi bắt đầu, đảm bảo máy chủ của bạn đã cài đặt 
 
 ## 2. Triển Khai Nhanh Bằng Docker Compose (Quickstart)
 
-Hệ thống đã cấu hình sẵn toàn bộ hạ tầng trong tệp `docker-compose.yml`.
+Hệ thống đã cấu hình sẵn toàn bộ hạ tầng trong tệp `infra/docker/docker-compose.yml`.
 
 ### 2.1. Khởi Động Toàn Bộ Cụm Dịch Vụ
 Chạy lệnh duy nhất tại thư mục gốc của dự án:
 ```bash
-docker compose up -d --build
+docker compose -f infra/docker/docker-compose.yml up -d --build
 ```
 
 ### 2.2. Bảng Địa Chỉ & Cổng Dịch Vụ (Service Endpoints)
@@ -39,13 +39,13 @@ docker compose up -d --build
 ### 2.3. Kiểm Tra Trạng Thái Sức Khỏe Toàn Hệ Thống
 ```bash
 # Kiểm tra danh sách container đang chạy
-docker compose ps
+docker compose -f infra/docker/docker-compose.yml ps
 
 # Kiểm tra log của backend serving gateway
-docker compose logs -f backend
+docker compose -f infra/docker/docker-compose.yml logs -f api
 
 # Kiểm tra log của streaming consumer
-docker compose logs -f cart-consumer
+docker compose -f infra/docker/docker-compose.yml logs -f cart-consumer
 ```
 
 ---
@@ -56,7 +56,7 @@ Nếu bạn muốn debug trực tiếp mã nguồn trên máy cá nhân:
 
 ### Bước 1: Khởi động Hạ tầng Core (Kafka, Redis, MinIO, Postgres)
 ```bash
-docker compose up -d zookeeper kafka redis minio postgres
+docker compose -f infra/docker/docker-compose.yml up -d zookeeper kafka redis minio postgres
 ```
 
 ### Bước 2: Cài Đặt Môi Trường Python
@@ -65,40 +65,39 @@ python -m venv .venv
 source .venv/bin/activate  # Trên Linux/macOS
 # Hoặc trên Windows: .venv\Scripts\activate
 
-pip install -r backend/requirements.txt
-pip install -r streaming/requirements.txt
+pip install -r apps/api/requirements.txt
 pip install pytest pytest-cov
 ```
 
 ### Bước 3: Tải Dữ Liệu & Chuẩn Bị Lakehouse
 ```bash
-python data_pipeline/ingest_kaggle_data.py
+python -m pipelines.ingestion.ingest_kaggle_data
 ```
 > Script sẽ chuẩn hóa 805,549 dòng giao dịch sạch vào tệp `data/lakehouse/real_transactions.parquet`.
 
 ### Bước 4: Khai Phá Luật FP-Growth & Đồng Bộ Lên Redis
 ```bash
-python mlops/train_fpgrowth.py
-python mlops/sync_redis_store.py
+python -m pipelines.training.train_fpgrowth
+python -m pipelines.training.sync_redis_store
 ```
 > Mined 386 luật kết hợp và đồng bộ trực tiếp vào Redis Feature Store trong < 3 giây.
 
 ### Bước 5: Khởi Động Streaming Consumer
 Mở một cửa sổ terminal riêng biệt:
 ```bash
-python streaming/consumers/cart_session_consumer.py
+python -m apps.streaming.cart_session_consumer
 ```
 
 ### Bước 6: Khởi Động FastAPI Backend
 Mở một cửa sổ terminal riêng biệt:
 ```bash
-uvicorn backend.app.main:app --host 0.0.0.0 --port 8000 --reload
+uvicorn apps.api.main:app --host 0.0.0.0 --port 8000 --reload
 ```
 
 ### Bước 7: Khởi Động React TypeScript Storefront
 Mở một cửa sổ terminal riêng biệt:
 ```bash
-cd frontend
+cd apps/web
 npm install
 npm run dev
 ```
@@ -114,7 +113,7 @@ Chạy toàn bộ 17 bài test tự động bất cứ lúc nào:
 python -m pytest tests/ -v
 
 # Chạy có đo lường tỷ lệ bao phủ mã nguồn (Code Coverage)
-python -m pytest tests/ --cov=backend --cov=mlops --cov=streaming
+python -m pytest tests/ --cov=apps --cov=pipelines
 
 # Chạy xuất báo cáo JUnit XML cho Jenkins
 python -m pytest tests/ --junitxml=test-reports/junit-results.xml
@@ -124,7 +123,7 @@ python -m pytest tests/ --junitxml=test-reports/junit-results.xml
 
 ## 5. Triển Khai Trên Cụm Kubernetes (Kubernetes Production Guide)
 
-Mã nguồn triển khai Kubernetes đã sẵn sàng tại thư mục `k8s/`:
+Mã nguồn triển khai Kubernetes đã sẵn sàng tại thư mục `infra/k8s/`:
 
 ### 5.1. Triển Khai Toàn Bộ Stack Bằng Kustomize
 ```bash
@@ -132,7 +131,7 @@ Mã nguồn triển khai Kubernetes đã sẵn sàng tại thư mục `k8s/`:
 kubectl create namespace recsys-platform
 
 # Áp dụng cấu hình k8s qua Kustomize
-kubectl apply -k k8s/
+kubectl apply -k infra/k8s/
 
 # Theo dõi tiến độ khởi động của các Pods
 kubectl get pods -n recsys-platform -w

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 from fastapi.testclient import TestClient
-import backend.app.main as main_module
+import apps.api.main as main_module
 
 
 @pytest.mark.api

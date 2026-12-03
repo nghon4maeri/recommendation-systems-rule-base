@@ -18,19 +18,20 @@ test-reports/
 reports/
 
 # Frontend dependencies & build artifacts
-frontend/node_modules/
-frontend/dist/
-frontend/.vite/
+apps/web/node_modules/
+apps/web/dist/
+apps/web/.vite/
 
 # dbt artifacts
-dbt_project/target/
-dbt_project/logs/
+pipelines/dbt/target/
+pipelines/dbt/logs/
+pipelines/dbt/dbt_packages/
 **/target/
 
 # Database & Container Data
 postgres_data/
 airflow_postgres_data/
-docker/postgres_data/
+infra/docker/postgres_data/
 **/postgres_data/
 
 
@@ -42,10 +43,9 @@ env/
 
 # Configuration & Secrets
 .user.yml
-profiles.yml
 .env
 
-# Large Raw Datasets (Auto-downloaded via data_pipeline/ingest_kaggle_data.py)
+# Large Raw Datasets (Auto-downloaded via pipelines/ingestion/ingest_kaggle_data.py)
 data/raw_kaggle/*.csv
 data/raw_kaggle/*.zip
 data/lakehouse/transactions_partitioned/
@@ -55,6 +55,6 @@ data/mock_test/
 tools/
 
 # Airflow runtime logs
-airflow/logs/
-airflow/airflow.cfg
-airflow/webserver_config.py
+pipelines/airflow/logs/
+pipelines/airflow/airflow.cfg
+pipelines/airflow/webserver_config.py

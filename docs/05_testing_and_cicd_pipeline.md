@@ -61,7 +61,7 @@ Triển khai tại file `tests/conftest.py` và `tests/test_streaming_consumer.p
 
 ## 3. Quy Trình CI/CD Jenkins (Jenkins Declarative Pipeline)
 
-Được cấu hình đầy đủ tại tệp **`Jenkinsfile`** ở thư mục gốc của repository.
+Được cấu hình đầy đủ tại tệp **`infra/Jenkinsfile`** (Script Path trong cấu hình job Jenkins).
 
 ```
 +---------------------------------------------------------------------------------------+
@@ -73,7 +73,7 @@ Triển khai tại file `tests/conftest.py` và `tests/test_streaming_consumer.p
 |      ↓                                                                                |
 |  [Stage 3] Automated Unit & Integration Tests (17 pytest cases + JUnit Report)        |
 |      ↓                                                                                |
-|  [Stage 4] ML Artifact & Model Gate (Xác thực models/ncf_model.pt & rules.json)      |
+|  [Stage 4] ML Artifact & Model Gate (Xác thực data/models/ncf_model.pt & rules.json)  |
 |      ↓                                                                                |
 |  [Stage 5] Automated Model Retrain & Sync (Conditional: RETRAIN_MODELS=true)          |
 |      ↓                                                                                |
@@ -96,5 +96,5 @@ Triển khai tại file `tests/conftest.py` và `tests/test_streaming_consumer.p
 
 ### 3.2. Cổng Chất Lượng & Báo Cáo (Quality Gates & Reporting)
 1. **Báo cáo JUnit Test Report:** Lưu trữ tại `test-reports/junit-results.xml`, tích hợp trực tiếp vào giao diện Jenkins UI với biểu đồ xu hướng test (Test Trend Chart).
-2. **Cổng kiểm tra trọng số mô hình (Model Gate):** Nếu tệp trọng số `models/ncf_model.pt` bị hỏng hoặc dung lượng bằng 0 byte, pipeline sẽ chủ động dừng lại trước khi đóng gói container, ngăn chặn việc đẩy mô hình lỗi lên môi trường production.
+2. **Cổng kiểm tra trọng số mô hình (Model Gate):** Nếu tệp trọng số `data/models/ncf_model.pt` bị hỏng hoặc dung lượng bằng 0 byte, pipeline sẽ chủ động dừng lại trước khi đóng gói container, ngăn chặn việc đẩy mô hình lỗi lên môi trường production.
 3. **Cổng kiểm tra SLA sau triển khai (Post-Deploy Probe):** Jenkins tự động gửi HTTP probe tới endpoint `/health` trên máy chủ production, đo lường thời gian phản hồi thực tế. Nếu thời gian phản hồi vượt quá 50ms hoặc trạng thái không phải `healthy`, pipeline sẽ cảnh báo và kích hoạt rollback.

@@ -2,7 +2,7 @@
 
 > **Phiên bản:** 2.0 (Lakehouse, Streaming & MLOps Architecture)  
 > **Tác giả:** Senior Cloud Architect & Technical Lead  
-> **Tài liệu liên kết:** [imgs/architecture.png](../imgs/architecture.png)
+> **Tài liệu liên kết:** [docs/images/architecture.png](images/architecture.png)
 
 ---
 

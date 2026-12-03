@@ -89,7 +89,7 @@ Hệ thống triển khai kiến trúc lai kết hợp giữa Generalized Matrix
 - **Hàm mất mát (Binary Cross-Entropy Loss):**
   $$\mathcal{L} = -\sum_{(u, i) \in \mathcal{Y} \cup \mathcal{Y}^-} \left[ y_{ui} \log \hat{y}_{ui} + (1 - y_{ui}) \log (1 - \hat{y}_{ui}) \right]$$
   Trong đó $\mathcal{Y}^-$ là các cặp tương tác âm được sinh ngẫu nhiên qua kỹ thuật Negative Sampling (tỷ lệ 4:1).
-- **Trọng số mô hình:** Được lưu trữ tại `models/ncf_model.pt` kèm từ điển ánh xạ `user2idx` và `item2idx`.
+- **Trọng số mô hình:** Được lưu trữ tại `data/models/ncf_model.pt` kèm từ điển ánh xạ `user2idx` và `item2idx`.
 
 ---
 
@@ -129,7 +129,7 @@ Trong hành vi mua sắm thương mại điện tử:
 
 ## 4. Cơ Chế Đồng Bộ Trực Tiếp Lên Redis Feature Store
 
-Triển khai tại file `mlops/sync_redis_store.py`.
+Triển khai tại file `pipelines/training/sync_redis_store.py`.
 
 Để đạt được thời gian phục vụ **< 5ms**, việc tính toán mô hình học máy **không được phép diễn ra trên luồng phục vụ người dùng (online request thread)**. Thay vào đó, toàn bộ kết quả được tính toán trước (precomputed) và đồng bộ nguyên tử vào Redis:
 

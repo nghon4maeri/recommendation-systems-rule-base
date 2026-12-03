@@ -161,8 +161,8 @@ def generate_architecture_diagram(output_dir: Path) -> Path:
     generated_png = output_dir / "architecture.png"
     print(f"Architecture diagram generated successfully at: {generated_png}")
 
-    # Copy to imgs/ for README referencing
-    imgs_png = PROJECT_ROOT / "imgs" / "architecture.png"
+    # Copy to docs/images/ for README referencing
+    imgs_png = PROJECT_ROOT / "docs" / "images" / "architecture.png"
     imgs_png.parent.mkdir(parents=True, exist_ok=True)
 
     if generated_png.exists():

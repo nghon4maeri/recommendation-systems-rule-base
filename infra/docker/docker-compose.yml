@@ -1,0 +1,230 @@
+# filepath: infra/docker/docker-compose.yml
+# ==============================================================================
+# Full local stack: Kafka, Redis, MinIO, Postgres, FastAPI, streaming consumer,
+# React storefront and Streamlit dashboard.
+#
+#   docker compose -f infra/docker/docker-compose.yml up -d
+#
+# Paths below are relative to this file; build contexts point at the repo root.
+# ==============================================================================
+
+services:
+  # ----------------------------------------------------
+  # 1. EVENT STREAMING BROKER (Kafka & Zookeeper)
+  # ----------------------------------------------------
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.5.0
+    container_name: recsys_zookeeper
+    restart: unless-stopped
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    ports:
+      - "2181:2181"
+    networks:
+      - recsys_net
+
+  kafka:
+    image: confluentinc/cp-kafka:7.5.0
+    container_name: recsys_kafka
+    restart: unless-stopped
+    depends_on:
+      - zookeeper
+    ports:
+      - "9092:9092"
+      - "29092:29092"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:9092
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+    networks:
+      - recsys_net
+
+  kafka-ui:
+    image: provectuslabs/kafka-ui:v0.7.2
+    container_name: recsys_kafka_ui
+    restart: unless-stopped
+    depends_on:
+      - kafka
+    ports:
+      - "8085:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: local-streaming-cluster
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:29092
+      KAFKA_CLUSTERS_0_ZOOKEEPER: zookeeper:2181
+    networks:
+      - recsys_net
+
+  # ----------------------------------------------------
+  # 2. FEATURE STORE & IN-MEMORY CACHE (Redis)
+  # ----------------------------------------------------
+  redis:
+    image: redis:7.2-alpine
+    container_name: recsys_redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes --maxmemory 512mb --maxmemory-policy allkeys-lru
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    networks:
+      - recsys_net
+
+  # ----------------------------------------------------
+  # 3. OBJECT STORAGE & DATA LAKEHOUSE (MinIO S3)
+  # ----------------------------------------------------
+  minio:
+    image: minio/minio:RELEASE.2024-01-18T22-51-28Z
+    container_name: recsys_minio
+    restart: unless-stopped
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadminpassword
+    command: server /data --console-address ":9001"
+    volumes:
+      - minio_data:/data
+    networks:
+      - recsys_net
+
+  # ----------------------------------------------------
+  # 4. RELATIONAL STORE (PostgreSQL, seeded from data/online_retail.csv)
+  # ----------------------------------------------------
+  postgres:
+    image: postgres:15-alpine
+    container_name: recsys_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-abc123password}
+      POSTGRES_DB: ${POSTGRES_DB:-fp_growth_mba}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - ./postgres/initdb.d:/docker-entrypoint-initdb.d:ro
+      - ../../data:/data:ro
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-fp_growth_mba}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - recsys_net
+
+  # ----------------------------------------------------
+  # 5. FASTAPI SERVING GATEWAY
+  # ----------------------------------------------------
+  api:
+    build:
+      context: ../..
+      dockerfile: infra/docker/api.Dockerfile
+    image: recsys-api:latest
+    container_name: recsys_api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_DB: 0
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-abc123password}@postgres:5432/${POSTGRES_DB:-fp_growth_mba}
+    ports:
+      - "${BACKEND_PORT:-8000}:8000"
+    volumes:
+      - ../../apps:/app/apps
+      - ../../pipelines:/app/pipelines
+      - ../../data:/app/data
+    networks:
+      recsys_net:
+        aliases:
+          - fastapi-serving   # upstream name used by the web image's nginx /api/ proxy
+
+  # ----------------------------------------------------
+  # 6. STREAMING CART SESSION CONSUMER (same image as api)
+  # ----------------------------------------------------
+  cart-consumer:
+    image: recsys-api:latest
+    container_name: recsys_cart_consumer
+    restart: unless-stopped
+    depends_on:
+      - api
+      - kafka
+      - redis
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      KAFKA_TOPIC: ecom.events.raw
+      KAFKA_GROUP_ID: recsys-cart-session-consumer
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_DB: 0
+      POSTGRES_HOST: postgres
+    command: python -m apps.streaming.cart_session_consumer
+    volumes:
+      - ../../apps:/app/apps
+    networks:
+      - recsys_net
+
+  # ----------------------------------------------------
+  # 7. REACT TYPESCRIPT STOREFRONT
+  # ----------------------------------------------------
+  web:
+    build:
+      context: ../..
+      dockerfile: infra/docker/web.Dockerfile
+    container_name: recsys_web
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "3000:80"
+    networks:
+      - recsys_net
+
+  # ----------------------------------------------------
+  # 8. STREAMLIT DASHBOARD
+  # ----------------------------------------------------
+  dashboard:
+    build:
+      context: ../..
+      dockerfile: infra/docker/dashboard.Dockerfile
+    container_name: recsys_dashboard
+    restart: unless-stopped
+    depends_on:
+      - api
+    environment:
+      API_URL: http://api:8000
+      DATA_PATH: /app/data
+    ports:
+      - "${UI_PORT:-8501}:8501"
+    volumes:
+      - ../../apps/dashboard:/app/apps/dashboard
+      - ../../data:/app/data
+    networks:
+      - recsys_net
+
+networks:
+  recsys_net:
+    driver: bridge
+
+volumes:
+  redis_data:
+  minio_data:
+  pg_data:

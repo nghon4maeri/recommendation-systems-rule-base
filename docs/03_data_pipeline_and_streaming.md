@@ -20,7 +20,7 @@ Hệ thống sử dụng tập dữ liệu thực tế nổi tiếng **Kaggle UC
   - `Country`: Quốc gia của người mua.
 
 ### 1.2. Làm Sạch & Chuẩn Hóa Lakehouse
-Dữ liệu thô được tải và làm sạch tự động qua script `data_pipeline/ingest_kaggle_data.py`:
+Dữ liệu thô được tải và làm sạch tự động qua script `pipelines/ingestion/ingest_kaggle_data.py`:
 1. **Lọc đơn hủy:** Loại bỏ các đơn hàng có `Invoice` bắt đầu bằng ký tự `'C'` hoặc `Quantity <= 0`.
 2. **Khử nhiễu mô tả:** Loại bỏ các mã phí bưu điện (`POST`), điều chỉnh thủ công (`D`), kiểm tra kho (`AMAZONFEE`, `BAD`).
 3. **Xử lý thiếu Customer ID:** Gán mã định danh khách hàng giả lập có kiểm soát cho các phiên khách vãng lai nhằm bảo toàn tính liên tục của rổ hàng.
@@ -66,7 +66,7 @@ Trong thực tế, cơ sở dữ liệu bán hàng (Sales Database) chỉ lưu t
 ## 3. Kiến Trúc Ingestion Dòng Sự Kiện Apache Kafka
 
 ### 3.1. Kafka Producer & Tốc Độ Truyền Tải
-Script `data_pipeline/stream_producer.py` hoạt động như một Event Generator thông lượng cao:
+Script `apps/streaming/kaggle_stream_producer.py` hoạt động như một Event Generator thông lượng cao:
 - Sử dụng thư viện `kafka-python` với cơ chế gom lô tin nhắn `batch_size=16384` bytes và thời gian chờ `linger_ms=10`.
 - Đạt tốc độ streaming lên đến **20,480 events/giây**, mô phỏng chính xác lưu lượng truy cập của các đợt Flash Sale / Mega Campaign trên các sàn TMĐT lớn.
 
@@ -80,7 +80,7 @@ Script `data_pipeline/stream_producer.py` hoạt động như một Event Genera
 
 ## 4. Consumer Giỏ Hàng Thời Gian Thực (Cart Session Consumer)
 
-Triển khai tại file `streaming/consumers/cart_session_consumer.py`.
+Triển khai tại file `apps/streaming/cart_session_consumer.py`.
 
 ### 4.1. Cơ Chế Xử Lý Theo Loại Sự Kiện
 Microservice này liên tục lắng nghe topic `ecom.events.raw` thuộc Consumer Group `recsys-cart-session-consumer` và điều hướng nghiệp vụ:

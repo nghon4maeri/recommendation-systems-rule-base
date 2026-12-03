@@ -9,24 +9,7 @@ from __future__ import annotations
 import pytest
 import torch
 
-
-class NCF(torch.nn.Module):
-    """Neural Collaborative Filtering architecture used for serving."""
-
-    def __init__(self, n_users: int, n_items: int, emb_size: int = 32):
-        super().__init__()
-        self.u_emb = torch.nn.Embedding(n_users, emb_size)
-        self.i_emb = torch.nn.Embedding(n_items, emb_size)
-        self.fc = torch.nn.Sequential(
-            torch.nn.Linear(emb_size * 2, 64),
-            torch.nn.ReLU(),
-            torch.nn.Linear(64, 1),
-            torch.nn.Sigmoid(),
-        )
-
-    def forward(self, u: torch.Tensor, i: torch.Tensor) -> torch.Tensor:
-        x = torch.cat([self.u_emb(u), self.i_emb(i)], dim=1)
-        return self.fc(x).squeeze(-1)
+from pipelines.training.ncf import NCF, load_ncf_checkpoint
 
 
 @pytest.mark.ml
@@ -35,7 +18,7 @@ def test_ncf_forward_pass_dimensions() -> None:
     """Verifies that NCF forward pass outputs sigmoid bounded scores [0.0, 1.0]."""
     n_users = 100
     n_items = 50
-    model = NCF(n_users=n_users, n_items=n_items, emb_size=16).eval()
+    model = NCF(num_users=n_users, num_items=n_items, emb_size=16).eval()
 
     user_batch = torch.tensor([0, 10, 42], dtype=torch.long)
     item_batch = torch.tensor([5, 12, 33], dtype=torch.long)
@@ -54,7 +37,7 @@ def test_ncf_batch_ranking() -> None:
     """Verifies ranking top-K item candidates for a specific user."""
     n_users = 50
     n_items = 100
-    model = NCF(n_users=n_users, n_items=n_items, emb_size=16).eval()
+    model = NCF(num_users=n_users, num_items=n_items, emb_size=16).eval()
 
     target_user_id = 15
     candidates = torch.arange(n_items, dtype=torch.long)
@@ -76,7 +59,7 @@ def test_ncf_batch_ranking() -> None:
 @pytest.mark.unit
 def test_ncf_checkpoint_weights_integrity(tmp_path) -> None:
     """Verifies checkpoint serialization and weight loading integrity."""
-    model = NCF(n_users=20, n_items=30, emb_size=8)
+    model = NCF(num_users=20, num_items=30, emb_size=8)
     ckpt_path = tmp_path / "test_ncf_ckpt.pt"
 
     torch.save(
@@ -93,3 +76,26 @@ def test_ncf_checkpoint_weights_integrity(tmp_path) -> None:
     assert "model" in loaded_ckpt
     assert "user2idx" in loaded_ckpt
     assert len(loaded_ckpt["user2idx"]) == 20
+
+
+@pytest.mark.ml
+@pytest.mark.unit
+def test_load_ncf_checkpoint_roundtrip(tmp_path) -> None:
+    """Verifies the shared loader restores a checkpoint saved in training format."""
+    model = NCF(num_users=5, num_items=7, emb_size=8, hidden_dim=16)
+    ckpt_path = tmp_path / "ncf.pt"
+    torch.save(
+        {
+            "model": model.state_dict(),
+            "user2idx": {str(100 + i): i for i in range(5)},
+            "item2idx": {f"item_{i}": i for i in range(7)},
+            "metadata": {"emb_size": 8, "hidden_dim": 16},
+        },
+        ckpt_path,
+    )
+
+    bundle = load_ncf_checkpoint(ckpt_path)
+    recs = bundle.top_k_for_user(102, top_k=3)
+    assert len(recs) == 3
+    assert all(r["item"].startswith("item_") for r in recs)
+    assert bundle.top_k_for_user(999, top_k=3) == []

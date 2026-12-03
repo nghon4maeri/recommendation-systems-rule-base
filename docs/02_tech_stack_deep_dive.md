@@ -63,7 +63,7 @@ Lưu trữ trạng thái giỏ hàng thời gian thực (Active Cart State) và 
 Huấn luyện mô hình lọc cộng tác dạng mạng nơ-ron sâu (Deep Learning Recommender) để học các đặc trưng tiềm ẩn (latent representations) của người dùng và sản phẩm, từ đó giải quyết bài toán gợi ý mang tính cá nhân hóa dài hạn (Personalized Discovery).
 
 ### Dùng như thế nào?
-- **Mã nguồn:** Triển khai tại `mlops/train_ncf.py` và load phục vụ trong `backend/app/services/recommender.py`.
+- **Mã nguồn:** Triển khai tại `pipelines/training/train_ncf.py` và load phục vụ trong `apps/api/recommender.py`.
 - **Cấu trúc mạng:**
   - Gồm 2 ma trận nhúng: `torch.nn.Embedding(n_users, 32)` và `torch.nn.Embedding(n_items, 32)`.
   - Kết hợp hai nhánh: Phép nhân từng phần ma trận Generalized Matrix Factorization (GMF) và nhánh mạng Perceptron đa tầng (MLP: Linear 64 $\rightarrow$ ReLU $\rightarrow$ Linear 32 $\rightarrow$ Dropout).
@@ -73,7 +73,7 @@ Huấn luyện mô hình lọc cộng tác dạng mạng nơ-ron sâu (Deep Lear
 ### Pipeline ra sao?
 ```
 [Lakehouse Gold Mart (user_item_dl)] ➔ [PyTorch DataLoader] ➔ [Huấn luyện NCF trên GPU]
-➔ [Xuất Checkpoint: models/ncf_model.pt] ➔ [MLflow Versioning] ➔ [Precompute Top-K vào Redis]
+➔ [Xuất Checkpoint: data/models/ncf_model.pt] ➔ [MLflow Versioning] ➔ [Precompute Top-K vào Redis]
 ```
 
 ### Tại sao dùng nó?
@@ -88,7 +88,7 @@ Huấn luyện mô hình lọc cộng tác dạng mạng nơ-ron sâu (Deep Lear
 Khai phá các tập mục phổ biến và sinh các luật kết hợp (Association Rules) từ lịch sử đơn hàng để trả lời câu hỏi: *"Khách hàng mua món A thường sẽ mua kèm món B nào nhất?"* (Cross-selling).
 
 ### Dùng như thế nào?
-- **Triển khai:** `mlops/train_fpgrowth.py` sử dụng thư viện tối ưu `mlxtend.frequent_patterns`.
+- **Triển khai:** `pipelines/training/train_fpgrowth.py` sử dụng thư viện tối ưu `mlxtend.frequent_patterns`.
 - **Tham số cấu hình:**
   - `min_support = 0.015`: Lọc các sản phẩm xuất hiện trong ít nhất 1.5% tổng số rổ hàng.
   - `metric = "confidence"`, `min_threshold = 0.3`: Chỉ giữ các luật có xác suất mua kèm khi đã chọn tiền đề $\ge 30\%$.
@@ -112,7 +112,7 @@ Khai phá các tập mục phổ biến và sinh các luật kết hợp (Associ
 Đóng vai trò là Cổng giao tiếp API (API Gateway) tốc độ cao, tiếp nhận các yêu cầu từ phía Frontend, truy vấn Feature Store và thực thi giải thuật xếp hạng phối hợp (Hybrid Ranking Ensemble).
 
 ### Dùng như thế nào?
-- Triển khai trong `backend/app/main.py` với máy chủ Uvicorn bất đồng bộ (Asynchronous ASGI).
+- Triển khai trong `apps/api/main.py` với máy chủ Uvicorn bất đồng bộ (Asynchronous ASGI).
 - **Các API chính:**
   - `GET /health`: Kiểm tra trạng thái kết nối Redis và tính sẵn sàng của mô hình.
   - `POST /cart/add`: Ghi nhận mặt hàng vào phiên làm việc.
@@ -140,7 +140,7 @@ Client Request ➔ [FastAPI Middleware (đo latency)] ➔ [Pydantic Validation]
 Cung cấp giao diện cửa hàng thương mại điện tử hiện đại, sinh động, lấy cảm hứng từ Amazon và AWS Management Console, cho phép người dùng trải nghiệm thực tế khả năng gợi ý thời gian thực và theo dõi luồng dữ liệu phân tán.
 
 ### Dùng như thế nào?
-- Đặt tại thư mục `frontend/`, đóng gói bằng Vite 8 và phục vụ trong container bằng Nginx 1.27.
+- Đặt tại thư mục `apps/web/`, đóng gói bằng Vite 8 và phục vụ trong container bằng Nginx 1.27.
 - **Tính năng nổi bật:**
   - `Navbar.tsx`: Tích hợp bộ chọn User ID giả lập để quan sát sự thay đổi ngay lập tức của mô hình NCF tương ứng với từng hồ sơ khách hàng.
   - `RecommendationSection.tsx`: Cho phép chuyển đổi giữa 3 góc nhìn thuật toán (Hybrid, FP-Growth, NCF) kèm biểu đồ phần trăm tin cậy.
@@ -165,7 +165,7 @@ Cung cấp giao diện cửa hàng thương mại điện tử hiện đại, si
 Tự động hóa hoàn toàn chu trình DevOps/MLOps: từ kiểm tra mã nguồn, chạy kiểm thử tự động, kiểm tra tính toàn vẹn của mô hình ML, đóng gói Docker images đa thành phần đến triển khai lên môi trường staging/production.
 
 ### Dùng như thế nào?
-- Định nghĩa trong tệp `Jenkinsfile` với cú pháp Declarative Pipeline chuẩn mực.
+- Định nghĩa trong tệp `infra/Jenkinsfile` với cú pháp Declarative Pipeline chuẩn mực.
 - **9 Stages tự động:**
   1. `Environment Diagnosis & Checkout`
   2. `Code Quality & Linting` (Python `flake8`, Frontend `npm run build`)

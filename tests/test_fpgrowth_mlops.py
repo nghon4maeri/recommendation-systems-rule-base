@@ -11,7 +11,7 @@ from typing import Any, Dict, List
 import pandas as pd
 import pytest
 
-from mlops.sync_redis_store import RedisFeatureStoreSync
+from pipelines.training.sync_redis_store import RedisFeatureStoreSync
 from tests.test_streaming_consumer import MockStreamingRedisClient
 
 

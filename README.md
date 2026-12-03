@@ -33,7 +33,7 @@ Originally developed as a local batch proof-of-concept running on static CSV fil
 ## 2. High-Level System Architecture
 
 <p align="center">
-  <img src="imgs/architecture.png" alt="Enterprise Hybrid Recommender Platform Architecture" width="100%"/>
+  <img src="docs/images/architecture.png" alt="Enterprise Hybrid Recommender Platform Architecture" width="100%"/>
 </p>
 
 ### 🔄 End-to-End Data Flow
@@ -99,16 +99,25 @@ All API endpoints and training routines were benchmarked on a local production-g
 
 ```text
 recommendation-systems-rule-base/
-├── airflow/ # Apache Airflow Orchestration & Workflows
-├── backend/ # Production FastAPI Serving Gateway
-├── data/ # Local Lakehouse & Model Artifact Storage
-├── data_pipeline/ # Real Data Ingestion & Stream Replayer
-├── dbt_project/ # dbt Data Warehouse Models
-├── k8s/ # Cloud-Native Kubernetes Manifests
-├── mlops/ # MLOps Pipelines & Feature Store Sync
-├── streaming/ # Real-Time Stream Consumers
-├── docker-compose.yml # Core infrastructure stack (Kafka, Redis, Postgres,MinIO)
-└── requirements.txt   # Pinned production Python dependencies
+├── apps/                      # Runtime services
+│   ├── api/                   # FastAPI serving gateway (main, config, schemas, recommender)
+│   ├── streaming/             # Kafka producer (funnel augmentation) + cart session consumer
+│   ├── web/                   # React 19 + TypeScript storefront
+│   └── dashboard/             # Streamlit operator dashboard
+├── pipelines/                 # Offline / batch workloads
+│   ├── ingestion/             # Kaggle ingestion, mock data generator, dbt mart export
+│   ├── training/              # Shared NCF model, FP-Growth & NCF training, Redis sync
+│   ├── dbt/                   # dbt staging + gold marts
+│   └── airflow/dags/          # Daily ELT & weekly retrain DAGs
+├── infra/                     # Deployment
+│   ├── docker/                # Dockerfiles, docker-compose (full stack + Airflow), Postgres init
+│   ├── k8s/                   # Kustomize manifests (api, dashboard, kafka, redis, airflow)
+│   └── Jenkinsfile            # CI/CD pipeline
+├── data/                      # Datasets, lakehouse parquet, model artifacts (data/models/)
+├── docs/                      # Deep-dive docs, architecture diagram source & images
+├── notebooks/                 # Exploration notebooks
+├── tests/                     # pytest suite
+└── requirements.txt           # Python dependencies for local development
 ```
 
 ---
@@ -154,13 +163,13 @@ pip install -r requirements.txt
 Download the real Kaggle dataset (`mashlyn/online-retail-ii-uci`) or use the bundled fallback data:
 ```bash
 # Downloads from Kaggle or processes data/online_retail.csv, generating data/lakehouse/real_transactions.parquet
-python data_pipeline/ingest_kaggle_data.py --source local
+python -m pipelines.ingestion.ingest_kaggle_data --source local
 ```
 
 ### Step 3: Run with Docker Compose (Full Stack)
 Start the complete infrastructure (Zookeeper, Kafka, Kafka-UI, Redis, MinIO, PostgreSQL, Backend API, Cart Consumer):
 ```bash
-docker compose up -d
+docker compose -f infra/docker/docker-compose.yml up -d
 ```
 - **FastAPI Documentation**: [http://localhost:8000/docs](http://localhost:8000/docs)
 - **Streamlit Web UI**: [http://localhost:8501](http://localhost:8501)
@@ -172,18 +181,18 @@ The platform includes an **In-Memory Fallback Engine**, allowing immediate testi
 
 1. **Start Backend API Gateway**:
    ```bash
-   uvicorn backend.app.main:app --host 0.0.0.0 --port 8000 --reload
+   uvicorn apps.api.main:app --host 0.0.0.0 --port 8000 --reload
    ```
 
 2. **Start Streamlit Dashboard**:
    ```bash
-   streamlit run ui/streamlit_app.py
+   streamlit run apps/dashboard/app.py
    ```
 
 3. **Replay Real-Time Events (Simulation)**:
    ```bash
    # Replays 50 real transactions as a live clickstream at 20,000+ events/sec
-   python data_pipeline/kaggle_stream_producer.py --max-invoices 50
+   python -m apps.streaming.kaggle_stream_producer --max-invoices 50
    ```
 
 ---
@@ -192,7 +201,7 @@ The platform includes an **In-Memory Fallback Engine**, allowing immediate testi
 
 ### 1. Mine Association Rules with FP-Growth
 ```bash
-python mlops/train_fpgrowth.py \
+python -m pipelines.training.train_fpgrowth \
   --data-path data/lakehouse/real_transactions.parquet \
   --min-support 0.01 \
   --min-confidence 0.20 \
@@ -202,17 +211,17 @@ python mlops/train_fpgrowth.py \
 
 ### 2. Retrain PyTorch NCF Deep Learning Model
 ```bash
-python mlops/train_ncf.py \
+python -m pipelines.training.train_ncf \
   --data-path data/lakehouse/real_transactions.parquet \
   --epochs 3 \
   --batch-size 2048 \
   --emb-size 64 \
-  --output-model models/ncf_model.pt
+  --output-model data/models/ncf_model.pt
 ```
 
 ### 3. Synchronize Artifacts to Redis Feature Store
 ```bash
-python mlops/sync_redis_store.py \
+python -m pipelines.training.sync_redis_store \
   --redis-host localhost \
   --redis-port 6379 \
   --max-ncf-users 2000
@@ -224,7 +233,7 @@ python mlops/sync_redis_store.py \
 
 To run the automated DAGs, start the dedicated Airflow stack:
 ```bash
-docker compose -f airflow/docker-compose-airflow.yml up -d
+docker compose -f infra/docker/docker-compose.airflow.yml up -d
 ```
 Access the Airflow UI at [http://localhost:8080](http://localhost:8080) (`admin` / `admin`).
 
@@ -324,7 +333,7 @@ The user-facing storefront is crafted with React 19, TypeScript, and Tailwind CS
 
 ```bash
 # Navigate to frontend directory
-cd frontend
+cd apps/web
 
 # Install dependencies
 npm install
@@ -338,7 +347,7 @@ npm run build
 
 Production multi-stage Docker container is also ready:
 ```bash
-docker build -t recsys-frontend:latest frontend/
+docker build -t recsys-frontend:latest -f infra/docker/web.Dockerfile .
 ```
 
 ---
@@ -365,7 +374,7 @@ python -m pytest tests/ --junitxml=test-reports/junit-results.xml
 
 ## 12. Jenkins Declarative CI/CD Pipeline
 
-The project includes an enterprise-grade `Jenkinsfile` orchestrating the complete MLOps and microservices delivery lifecycle:
+The project includes an enterprise-grade `infra/Jenkinsfile` orchestrating the complete MLOps and microservices delivery lifecycle:
 
 ```
 [1. Diagnostic & Setup] ➔ [2. Parallel Linting] ➔ [3. Automated Testing (pytest)]
@@ -377,7 +386,7 @@ The project includes an enterprise-grade `Jenkinsfile` orchestrating the complet
 ### Pipeline Capabilities:
 1. **Quality Gates**: Enforces Python `flake8` and TypeScript `tsc` checks.
 2. **Automated Testing**: Executes 17 unit & integration tests and publishes JUnit XML test reports.
-3. **MLOps Validation**: Verifies `models/ncf_model.pt` weights and `fpgrowth_rules.json` rule counts before promoting to staging.
+3. **MLOps Validation**: Verifies `data/models/ncf_model.pt` weights and `fpgrowth_rules.json` rule counts before promoting to staging.
 4. **Conditional Retraining**: Supports automated re-mining and retraining directly via parameterized pipeline execution (`RETRAIN_MODELS=true`).
 5. **Multi-Container Packaging**: Builds and tags Docker images for Backend, Cart Session Consumer, and Nginx-hosted Frontend.
 6. **Continuous Deployment**: Rolling restart to Kubernetes (`kubectl`) or Docker Compose staging with post-deployment sub-5ms latency verification.
@@ -389,7 +398,7 @@ The project includes an enterprise-grade `Jenkinsfile` orchestrating the complet
 To deploy the entire platform onto an existing Kubernetes cluster:
 ```bash
 # Apply entire stack via Kustomize
-kubectl apply -k k8s/
+kubectl apply -k infra/k8s/
 
 # Verify running pods
 kubectl get pods -n recsys-platform
@@ -403,7 +412,7 @@ The high-level architecture diagram is programmatically maintained using Python'
 ```bash
 python docs/generate_architecture.py
 ```
-This updates [imgs/architecture.png](imgs/architecture.png) and ensures system documentation never drifts from codebase reality.
+This updates [docs/images/architecture.png](docs/images/architecture.png) and ensures system documentation never drifts from codebase reality.
 
 ---
 

@@ -1,0 +1,16 @@
+# filepath: apps/api/requirements.txt
+# Runtime dependencies for the api image (FastAPI gateway + streaming consumer)
+fastapi==0.115.2
+uvicorn[standard]==0.30.1
+
+# Recommender system libraries
+torch==2.3.1
+pandas==2.2.2
+numpy==1.26.4
+
+# Feature store & event streaming
+redis==5.0.8
+kafka-python==2.0.2
+
+# Optional utilities
+python-dotenv==1.0.1

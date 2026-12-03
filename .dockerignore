@@ -1,0 +1,29 @@
+# Build context is the repository root (see infra/docker/*.Dockerfile)
+.git
+**/__pycache__/
+**/.pytest_cache/
+**/.mypy_cache/
+**/.DS_Store
+**/.venv
+**/venv
+**/.env
+**/.idea
+**/.vscode
+**/*.pyc
+**/*.pyo
+**/*.pyd
+**/*.egg-info/
+**/logs/
+*.log
+**/target/
+**/postgres_data/
+**/node_modules/
+apps/web/dist/
+pipelines/dbt/dbt_packages/
+
+# Keep images small: ship model artifacts only, not raw datasets
+data/*
+!data/models/
+notebooks/
+docs/
+tests/
