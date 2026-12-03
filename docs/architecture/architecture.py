@@ -27,7 +27,7 @@ from diagrams.generic.storage import Storage
 from diagrams.k8s.compute import Deploy
 from diagrams.onprem.analytics import Dbt
 from diagrams.onprem.ci import Jenkins
-from diagrams.onprem.client import Users
+from diagrams.onprem.client import User, Users
 from diagrams.onprem.compute import Server
 from diagrams.onprem.security import Trivy
 from diagrams.onprem.container import Docker
@@ -68,13 +68,19 @@ GROUP_SIZE = {"value": 17}
 EDGE_SIZE = {"value": 13}  # diagrams.Edge sets its own fontsize, so pass it per edge
 
 
+# Muted tones for groups in every diagram (same family as the reference sketch)
+MUTED_GROUP = {
+    "blue": "#dde7e9", "green": "#e4e2d8", "yellow": "#f1dcc3", "red": "#eedad6",
+    "violet": "#e7dfe3", "teal": "#dfe6e1", "grey": "#ebe8e4",
+}
+
+
 def group(label: str, color: str, dashed: bool = False, filled: bool = True) -> Cluster:
-    stroke, fill = PALETTE[color]
     return Cluster(label, graph_attr={
-        "bgcolor": fill if filled else "transparent", "pencolor": stroke, "penwidth": "2",
+        "bgcolor": MUTED_GROUP[color] if filled else "transparent", "pencolor": "#4d4a45", "penwidth": "1.6",
         "style": "rounded,dashed" if dashed else "rounded",
-        "fontname": FONT, "fontsize": str(GROUP_SIZE["value"]), "fontcolor": stroke,
-        "labeljust": "l", "margin": "26",
+        "fontname": FONT, "fontsize": str(GROUP_SIZE["value"]), "fontcolor": "#1e1e1e",
+        "labelloc": "b", "labeljust": "c", "margin": "26",
     })
 
 
@@ -96,7 +102,7 @@ def soft(label: str = "", **kw) -> Edge:
 
 
 def render(name: str, title: str, build, graph: dict | None = None, text_size: int = 14,
-           icon_scale: float = 1.0) -> None:
+           icon_scale: float = 1.0, direction: str = "LR") -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     GROUP_SIZE["value"] = text_size + 4
     EDGE_SIZE["value"] = text_size - 2
@@ -104,7 +110,7 @@ def render(name: str, title: str, build, graph: dict | None = None, text_size: i
     # diagrams sizes icon nodes as 1.4" wide x 1.9" tall (icon + label); scale both
     default_height = Node._height
     Node._height = default_height * icon_scale + (0.4 if icon_scale > 1 else 0)  # room for the label
-    with Diagram(title, filename=str(target), outformat="svg", show=False, direction="LR",
+    with Diagram(title, filename=str(target), outformat="svg", show=False, direction=direction,
                  graph_attr={**GRAPH, "fontsize": str(text_size * 2), **(graph or {})},
                  node_attr={**NODE, "fontsize": str(text_size), "width": str(1.4 * icon_scale)},
                  edge_attr={**EDGE, "fontsize": str(text_size - 1)}):
@@ -115,74 +121,117 @@ def render(name: str, title: str, build, graph: dict | None = None, text_size: i
 
 
 # ----------------------------------------------------------------------------- 1. platform
+# Muted zone colours (fill, outline) in the style of hand-drawn MLOps architecture sketches
+ZONE = {
+    "sand": ("#f1dcc3", "#5c4a36"),
+    "mauve": ("#e7dfe3", "#4f474f"),
+    "sage": ("#e4e2d8", "#4d4f47"),
+    "rose": ("#eedad6", "#5a4846"),
+    "mist": ("#dde7e9", "#3f4a4d"),
+    "frame": ("transparent", "#3a3a3a"),
+}
+
+
+def zone(label: str, tone: str, size: int = 28) -> Cluster:
+    """Big muted area with its name at the bottom, like 'Local Environment' in the reference."""
+    fill, stroke = ZONE[tone]
+    return Cluster(label, graph_attr={
+        "bgcolor": fill, "pencolor": stroke, "penwidth": "1.6", "style": "rounded",
+        "fontname": FONT, "fontsize": str(size), "fontcolor": "#1e1e1e",
+        "labelloc": "b", "labeljust": "c", "margin": "30",
+    })
+
+
+def box(label: str, tone: str = "mist", size: int = 30) -> Node:
+    """Text-only service or step box ('Test', 'Build Image', 'Deploy')."""
+    fill, stroke = ZONE[tone]
+    return Node(
+        label, shape="box", style="rounded,filled", fillcolor=fill, color=stroke, penwidth="1.6",
+        fontname=FONT, fontsize=str(size), fontcolor="#1e1e1e", margin="0.35,0.2",
+        width="2.6", height="1.0", fixedsize="false", labelloc="c", imagescale="false",
+    )
+
+
+def n(number: int, text: str, dashed: bool = False, **kw) -> Edge:
+    """Numbered step on an orthogonal edge (xlabel: ortho routing ignores plain labels)."""
+    style = {"style": "dashed"} if dashed else {}
+    return Edge(xlabel=f"{number}. {text}", fontsize=str(EDGE_SIZE["value"]), color=INK,
+                fontcolor="#1e1e1e", **style, **kw)
+
+
+def plain(dashed: bool = False, **kw) -> Edge:
+    return Edge(color=INK, **({"style": "dashed"} if dashed else {}), **kw)
+
+
 def platform() -> None:
-    """Data flows left to right: sources and training feed the feature store, which the
-    API serves to the clients on the right. One icon per component.
+    """Whole platform in one picture, numbered in the order things happen."""
+    with Cluster("", graph_attr={"style": "rounded", "pencolor": ZONE["frame"][1], "penwidth": "2",
+                                 "bgcolor": "transparent", "margin": "40"}):
+        engineer = User("ML engineer")
+        registry = Docker("Docker registry")
 
-    Edges written with `<<` keep the arrow on the request direction (client → API → Redis)
-    while ranking the nodes left to right, so the picture stays wide instead of tall."""
-    with group("CI/CD · infra/Jenkinsfile", "grey"):
-        jenkins = Jenkins("Jenkins\n9 stages")
-        pytest = brand("pytest\n18 tests", "pytest")
-        docker = Docker("Docker images\napi · web")
+        with zone("CI/CD · Jenkins", "mauve"):
+            # one row, like the Test → Build Image → Deploy strip in the reference
+            with Cluster("", graph_attr={"rank": "same", "ordering": "out", "style": "invis", "margin": "4"}):
+                jenkins = Jenkins("")
+                test = box("Test")
+                build = box("Build Image")
+                deploy = box("Deploy")
 
-    with group("Platform · docker compose / Kubernetes (recsys-platform)", "violet", dashed=True, filled=False):
-        with group("Lakehouse & ELT · pipelines/", "green"):
-            raw = brand("online_retail.csv\nUCI / Kaggle", "kaggle")
-            lake = brand("data/lakehouse\nParquet", "apacheparquet")
+        with zone("Data & training · pipelines/", "sand"):
+            raw = brand("online_retail.csv", "kaggle")
+            lake = brand("Parquet lakehouse", "apacheparquet")
+            airflow = Airflow("Airflow")
+            fpg = brand("FP-Growth", "pandas")
+            ncf = brand("NCF · PyTorch", "pytorch")
+            models = Storage("rules.json · ncf.pt")
+
+        with zone("Warehouse · pipelines/dbt", "rose", size=24):
             pg = Postgresql("Postgres")
-            dbt = Dbt("dbt\nstaging → marts")
+            dbt = Dbt("staging → marts")
 
-        with group("MLOps · pipelines/training", "teal"):
-            airflow = Airflow("Airflow\ndaily ELT · weekly retrain")
-            fpg = brand("FP-Growth\nmlxtend", "pandas")
-            ncf = brand("NCF trainer\nPyTorch", "pytorch")
-            models = Storage("data/models\nrules.json · ncf.pt")
+        with zone("Serving platform · docker compose / Kubernetes", "sage"):
+            producer = Python("stream producer")
+            kafka = Kafka("ecom.events.raw")
+            consumer = Server("cart consumer")
+            redis = Redis("feature store")
+            api = box("Recommendation API", "mist")
+            fastapi = FastAPI("")
 
-        with group("Streaming · apps/streaming", "yellow"):
-            producer = Python("Stream producer\nview → cart → purchase")
-            kafka = Kafka("Kafka\necom.events.raw")
-            consumer = Server("Cart session consumer\nTTL 3600 s")
+        shopper = Users("shopper")
+        web = React("storefront :3000")
 
-        with group("Serving · apps/api", "red"):
-            redis = Redis("Redis feature store\ncarts · rules · NCF top-K")
-            api = FastAPI("FastAPI gateway :8000\nhybrid 0.6 cart / 0.4 user")
-
-    with group("Client & presentation", "blue"):
-        web = React("React storefront :3000\napps/web")
-        dash = brand("Streamlit dashboard :8501\napps/dashboard", "streamlit")
-        users = Users("Shoppers & operators")
-
-    # Lakehouse & ELT
-    raw >> flow("ingest") >> lake
-    raw >> soft("seed") >> pg >> flow("read") >> dbt
-    airflow >> soft("01:00 daily ELT") >> dbt
-
-    # Retraining & feature store sync
-    airflow >> soft("Sun 02:00 retrain") >> [fpg, ncf]
-    lake >> flow("baskets") >> fpg
-    lake >> flow("interactions") >> ncf
-    fpg >> flow("rules.json") >> models
-    ncf >> flow("ncf_model.pt") >> models
-    models >> flow("sync_redis_store") >> redis
+    # Data & training
+    raw >> n(1, "ingest") >> lake
+    raw >> plain(dashed=True) >> pg
+    airflow >> n(2, "daily ELT", dashed=True) >> dbt
+    pg >> plain() >> dbt
+    airflow >> n(3, "weekly retrain", dashed=True) >> fpg
+    airflow >> plain(dashed=True) >> ncf
+    lake >> plain() >> fpg
+    lake >> plain() >> ncf
+    fpg >> n(4, "store artifacts") >> models
+    ncf >> plain() >> models
+    models >> n(5, "sync rules & NCF top-K") >> redis
 
     # Streaming
-    lake >> soft("replay") >> producer
-    producer >> flow("key = user_id") >> kafka >> flow("events") >> consumer
-    consumer >> flow("HSET cart, TTL 3600 s") >> redis
+    lake >> n(6, "replay events", dashed=True) >> producer
+    producer >> n(7, "key = user_id") >> kafka >> plain() >> consumer
+    consumer >> n(8, "HSET cart, TTL 3600 s") >> redis
 
-    # Serving and clients (arrows point along the request)
-    redis << flow("O(1) lookups") << api
-    api << flow("REST /cart /recommend") << web
-    api << dash
-    web << flow("browse / add to basket") << users
-    dash << users
+    # Serving
+    shopper >> n(9, "browse, add to basket") >> web
+    web >> n(10, "REST /cart /recommend") >> api
+    fastapi >> plain() >> api
+    api >> n(11, "O(1) lookups") >> redis
 
-    # CI/CD above the platform
-    kafka >> Edge(style="invis") >> jenkins
-    jenkins >> flow("1. test gate") >> pytest >> flow("2. build") >> docker
-    docker >> flow("3. deploy", constraint="false") >> api
-    docker >> flow("deploy UI", constraint="false") >> web
+    # CI/CD
+    engineer >> n(12, "push code") >> test
+    jenkins >> plain() >> test
+    test >> plain(weight="10") >> build >> plain(weight="10") >> deploy
+    build >> n(13, "push images") >> registry
+    deploy >> n(14, "deploy api, web, consumer", constraint="false") >> api
+    registry >> n(15, "pull images", dashed=True) >> consumer
 
 
 # ----------------------------------------------------------------------------- 2. serving
@@ -308,8 +357,9 @@ def cicd() -> None:
 
 if __name__ == "__main__":
     # Landscape like the original docs/architecture.png: about 1.9 : 1
-    render("architecture", "Hybrid RS · real-time streaming & hybrid recommender platform", platform,
-           {"nodesep": "0.3", "ranksep": "1.0"}, text_size=22, icon_scale=1.8)
+    render("architecture", "", platform,
+           {"splines": "ortho", "forcelabels": "true", "nodesep": "0.9", "ranksep": "0.9"},
+           text_size=22, icon_scale=1.6, direction="TB")
     render("pipeline-serving", "Serving · one basket change", serving, text_size=18)
     render("pipeline-streaming", "Streaming · events into the cart store", streaming, text_size=18)
     render("pipeline-elt", "Daily lakehouse ELT", elt, text_size=18)

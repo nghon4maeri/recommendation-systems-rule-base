@@ -17,28 +17,53 @@
     return 'M' + pts.map((p) => p.join(',')).join(' L') + ' Z';
   };
 
-  // 1. Group boxes: double hand-drawn outline + hachure in the group's pastel colour
-  for (const g of svg.querySelectorAll('g.cluster')) {
-    const shape = g.querySelector('path, polygon');
-    if (!shape) continue;
+  // Mix two hex colours (t = share of b), for a hatch a shade darker than the fill
+  const mix = (a, b, t) => {
+    const p = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+    const [x, y] = [p(a), p(b)];
+    return '#' + x.map((v, i) => Math.round(v * (1 - t) + y[i] * t).toString(16).padStart(2, '0')).join('');
+  };
+  const isHex = (c) => /^#[0-9a-f]{6}$/i.test(c || '');
+
+  // 1. Boxes (groups and text-only step nodes): flat tone + faint hatch + hand-drawn outline
+  const boxes = [
+    ...[...svg.querySelectorAll('g.cluster')].map((g) => g.querySelector('path, polygon')),
+    ...[...svg.querySelectorAll('g.node')]
+      .filter((g) => !g.querySelector('image'))
+      .map((g) => g.querySelector('path, polygon')),
+  ].filter(Boolean);
+
+  for (const shape of boxes) {
     const stroke = shape.getAttribute('stroke') || '#495057';
     const fill = shape.getAttribute('fill');
+    const filled = isHex(fill) && fill.toLowerCase() !== '#ffffff';
     const dashed = shape.hasAttribute('stroke-dasharray');
-    const drawn = rc.path(toPath(shape), {
-      seed: nextSeed(),
-      roughness: 1.4,
-      bowing: 1.2,
-      stroke,
-      strokeWidth: 2,
-      fill: fill && fill !== 'none' ? fill : undefined,
-      fillStyle: 'hachure',
-      hachureAngle: -41,
-      hachureGap: 9,
-      fillWeight: 1.6,
-      strokeLineDash: dashed ? [12, 9] : undefined,
-      disableMultiStroke: dashed,
-    });
-    shape.replaceWith(drawn);
+    const d = toPath(shape);
+    const group = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+    if (filled) {
+      const flat = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      flat.setAttribute('d', d);
+      flat.setAttribute('fill', fill);
+      flat.setAttribute('stroke', 'none');
+      group.appendChild(flat);
+    }
+    group.appendChild(
+      rc.path(d, {
+        seed: nextSeed(),
+        roughness: 1.1,
+        bowing: 0.8,
+        stroke,
+        strokeWidth: 1.6,
+        fill: filled ? mix(fill, isHex(stroke) ? stroke : '#000000', 0.18) : undefined,
+        fillStyle: 'hachure',
+        hachureAngle: -45,
+        hachureGap: 7,
+        fillWeight: 0.7,
+        strokeLineDash: dashed ? [6, 6] : undefined,
+        disableMultiStroke: dashed,
+      }),
+    );
+    shape.replaceWith(group);
   }
 
   // 2. Edges: sketchy shaft + open arrowhead (two strokes meeting at the tip)
@@ -47,13 +72,13 @@
     if (!shaft) continue;
     const stroke = shaft.getAttribute('stroke') || '#1e1e1e';
     const dashed = shaft.hasAttribute('stroke-dasharray');
-    const width = Math.max(1.6, parseFloat(shaft.getAttribute('stroke-width') || '1.6'));
-    const common = { seed: nextSeed(), stroke, strokeWidth: width, roughness: 1.1, bowing: 1.4 };
+    const width = Math.max(1.3, parseFloat(shaft.getAttribute('stroke-width') || '1.3'));
+    const common = { seed: nextSeed(), stroke, strokeWidth: width, roughness: 0.9, bowing: 0.6 };
 
     shaft.replaceWith(
       rc.path(shaft.getAttribute('d'), {
         ...common,
-        strokeLineDash: dashed ? [8, 8] : undefined,
+        strokeLineDash: dashed ? [4, 6] : undefined,
         disableMultiStroke: dashed,
       }),
     );
@@ -78,7 +103,7 @@
       const mid = [(b1[0] + b2[0]) / 2, (b1[1] + b2[1]) / 2];
       const len = dist(tip, mid) || 1;
       const back = [(mid[0] - tip[0]) / len, (mid[1] - tip[1]) / len];
-      const armLen = 15;
+      const armLen = 13;
       const angle = (28 * Math.PI) / 180;
       const rot = (v, a) => [v[0] * Math.cos(a) - v[1] * Math.sin(a), v[0] * Math.sin(a) + v[1] * Math.cos(a)];
       const arm1 = rot(back, angle);
