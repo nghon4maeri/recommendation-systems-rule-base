@@ -2,12 +2,12 @@
 Turns a Graphviz SVG written by `diagrams` into an Excalidraw-style sketch.
 
 - Hand-drawn font (Virgil, Excalidraw's typeface) on every label
-- Cluster boxes get a hachure fill and a double, slightly wobbly outline
-- Edges get the same wobble; arrowheads stay crisp so direction reads at a glance
+- Boxes and arrows are redrawn with rough.js (what Excalidraw draws with): hachure fills,
+  double hand-drawn outlines, open two-stroke arrowheads; a filter-based fallback otherwise
 - Node icons are inlined as data URIs, so the SVG is self-contained
 - PNG export through headless Chromium (Playwright) or rsvg-convert
 
-The wobble is an SVG displacement filter, so the geometry Graphviz laid out is kept.
+Graphviz still does the layout; only the strokes are redrawn, so positions are unchanged.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ import subprocess
 from pathlib import Path
 
 # Graphviz measures labels with LAYOUT_FONT; the SVG then draws them with SKETCH_FONT
-LAYOUT_FONT = "Virgil 3 YOFF"
+LAYOUT_FONT = "DejaVu Sans Mono"  # about as wide as Virgil, so boxes fit the drawn text
 SKETCH_FONT = "Virgil, Excalifont, 'Comic Neue', cursive"
 
 # Excalidraw's own palette: (stroke, fill) pairs
@@ -47,6 +47,12 @@ DEFS = """
   {patterns}
 </defs>
 """
+
+SOLID = """
+  <pattern id="solid-{name}" patternUnits="userSpaceOnUse" width="7" height="7" patternTransform="rotate(-41)">
+    <rect width="7" height="7" fill="#ffffff"/>
+    <line x1="0" y1="0" x2="0" y2="7" stroke="{fill}" stroke-width="3.2" stroke-linecap="round"/>
+  </pattern>"""
 
 HACHURE = """
   <pattern id="hachure-{name}" patternUnits="userSpaceOnUse" width="9" height="9" patternTransform="rotate(-41)">
@@ -80,8 +86,8 @@ def _color_name(fill: str) -> str | None:
     return None
 
 
-def _sketch_clusters(svg: str) -> str:
-    """Cluster <g class="cluster"> shapes: hachure fill + double wobbly outline."""
+def _sketch_boxes(svg: str, kind: str) -> str:
+    """Cluster boxes and icon-less step nodes: hachure fill + double wobbly outline."""
 
     def repl(m: re.Match) -> str:
         block = m.group(0)
@@ -91,8 +97,12 @@ def _sketch_clusters(svg: str) -> str:
         tag, attrs = shape.group(1), shape.group(2)
         fill = re.search(r'fill="([^"]+)"', attrs)
         name = _color_name(fill.group(1)) if fill else None
+        if kind == "node" and not name:
+            return block  # icon nodes and plain shapes stay as drawn
         stroke = PALETTE[name][0] if name else "#495057"
         fill_ref = f"url(#hachure-{name})" if name else "none"
+        if kind == "node" and name:
+            fill_ref = f"url(#solid-{name})"
         bare = re.sub(r'\s(fill|stroke|stroke-width|stroke-dasharray)="[^"]*"', "", attrs)
         dashed = 'stroke-dasharray="10 7"' if "stroke-dasharray" in attrs else ""
         sketch = (
@@ -102,7 +112,8 @@ def _sketch_clusters(svg: str) -> str:
         )
         return block.replace(shape.group(0), sketch)
 
-    return re.sub(r'<g id="clust\d+" class="cluster">.*?</g>', repl, svg, flags=re.S)
+    pattern = r'<g id="clust\d+" class="cluster">.*?</g>' if kind == "cluster" else r'<g id="node\d+" class="node">.*?</g>'
+    return re.sub(pattern, repl, svg, flags=re.S)
 
 
 def _sketch_edges(svg: str) -> str:
@@ -135,40 +146,66 @@ def _font_face() -> str:
     return f"<style>@font-face{{font-family:'Virgil';src:url(data:font/{path.suffix[1:]};base64,{data}) format('{fmt}');}}</style>"
 
 
+HERE = Path(__file__).resolve().parent
+ROUGH_JS = HERE / "vendor" / "rough.js"      # rough.js 4.6.6 (MIT), Excalidraw's drawing library
+ROUGHEN_JS = HERE / "roughen.js"
+
+
+def _browser():
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        return None
+    return sync_playwright
+
+
 def sketchify(svg_path: Path, png_path: Path | None = None, scale: float = 1.5) -> Path:
+    """Excalidraw look. With Playwright, boxes and arrows are redrawn by rough.js; otherwise
+    an SVG displacement filter approximates it."""
     svg = svg_path.read_text(encoding="utf-8")
     svg = _inline_images(svg, svg_path.parent)
     svg = re.sub(r'font-family="[^"]*"', f'font-family="{SKETCH_FONT}"', svg)
-    svg = _sketch_clusters(svg)
-    svg = _sketch_edges(svg)
+    font = _font_face()
 
-    patterns = "".join(HACHURE.format(name=n, fill=f) for n, (_, f) in PALETTE.items())
-    defs = DEFS.format(patterns=patterns).replace("<defs>", "<defs>" + _font_face(), 1)
+    sync_playwright = _browser()
+    if sync_playwright:
+        svg = re.sub(r"(<svg[^>]*>)", lambda m: m.group(1) + f"<defs>{font}</defs>", svg, count=1)
+        svg = _roughen_in_browser(sync_playwright, svg, svg_path, png_path, scale)
+        svg_path.write_text(svg, encoding="utf-8")
+        return svg_path
+
+    # Fallback without a browser: wobble filters + pattern fills
+    svg = _sketch_boxes(svg, "cluster")
+    svg = _sketch_boxes(svg, "node")
+    svg = _sketch_edges(svg)
+    patterns = "".join(HACHURE.format(name=n, fill=f) + SOLID.format(name=n, fill=f) for n, (_, f) in PALETTE.items())
+    defs = DEFS.format(patterns=patterns).replace("<defs>", "<defs>" + font, 1)
     svg = re.sub(r"(<svg[^>]*>)", lambda m: m.group(1) + defs, svg, count=1)
     svg_path.write_text(svg, encoding="utf-8")
-
     if png_path:
         export_png(svg_path, png_path, scale)
     return svg_path
 
 
-def _png_via_browser(svg_path: Path, png_path: Path, scale: float) -> bool:
-    try:
-        from playwright.sync_api import sync_playwright
-    except ImportError:
-        return False
-    head = svg_path.read_text(encoding="utf-8")[:2000]
-    w = float(re.search(r'width="([\d.]+)pt"', head).group(1)) * 4 / 3
-    h = float(re.search(r'height="([\d.]+)pt"', head).group(1)) * 4 / 3
+def _roughen_in_browser(sync_playwright, svg: str, svg_path: Path, png_path: Path | None, scale: float) -> str:
+    body = re.sub(r"<\?xml[^>]*>|<!DOCTYPE[^>]*>", "", svg)
+    w = float(re.search(r'width="([\d.]+)pt"', body).group(1)) * 4 / 3
+    h = float(re.search(r'height="([\d.]+)pt"', body).group(1)) * 4 / 3
     browser_path = shutil.which("chromium-browser") or shutil.which("chromium") or shutil.which("google-chrome")
     with sync_playwright() as p:
-        browser = p.chromium.launch(executable_path=browser_path, args=["--no-sandbox"]) if browser_path else p.chromium.launch()
+        launch = {"executable_path": browser_path, "args": ["--no-sandbox"]} if browser_path else {}
+        browser = p.chromium.launch(**launch)
         page = browser.new_page(viewport={"width": int(w) + 1, "height": int(h) + 1}, device_scale_factor=scale)
-        page.goto(svg_path.resolve().as_uri())
-        page.wait_for_timeout(500)
-        page.screenshot(path=str(png_path), omit_background=False)
+        page.set_content(f"<html><body style='margin:0;background:#fff'>{body}</body></html>")
+        page.add_script_tag(path=str(ROUGH_JS))
+        page.evaluate(ROUGHEN_JS.read_text(encoding="utf-8"))
+        page.evaluate("document.fonts.ready")
+        page.wait_for_timeout(300)
+        out = page.evaluate("new XMLSerializer().serializeToString(document.querySelector('svg'))")
+        if png_path:
+            page.locator("svg").screenshot(path=str(png_path))
         browser.close()
-    return True
+    return '<?xml version="1.0" encoding="UTF-8" standalone="no"?>\n' + out
 
 
 def export_png(svg_path: Path, png_path: Path, scale: float = 2.0) -> None:

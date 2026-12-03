@@ -2,7 +2,7 @@
 
 > **Phiên bản:** 2.0 (Lakehouse, Streaming & MLOps Architecture)  
 > **Tác giả:** Senior Cloud Architect & Technical Lead  
-> **Tài liệu liên kết:** [kiến trúc hiện tại](images/architecture.png) · [kiến trúc đề xuất](images/architecture-proposed.png) · mã nguồn sơ đồ: `docs/architecture/architecture.py`
+> **Tài liệu liên kết:** [kiến trúc](images/architecture.png) · pipeline: [serving](images/pipeline-serving.png), [streaming](images/pipeline-streaming.png), [ELT](images/pipeline-elt.png), [retrain](images/pipeline-training.png), [CI/CD](images/pipeline-cicd.png) · mã nguồn sơ đồ: `docs/architecture/architecture.py`
 
 ![Kiến trúc hiện tại](images/architecture.png)
 

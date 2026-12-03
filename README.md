@@ -33,14 +33,32 @@ Originally developed as a local batch proof-of-concept running on static CSV fil
 ## 2. High-Level System Architecture
 
 <p align="center">
-  <img src="docs/images/architecture.png" alt="Hybrid RS architecture as the code runs today" width="100%"/>
+  <img src="docs/images/architecture.png" alt="Hybrid RS architecture" width="100%"/>
 </p>
 
-Proposed next step (new parts dashed in red): publish UI events to Kafka, land them in MinIO through Kafka Connect, run dbt on DuckDB over the lakehouse, version models in MLflow and watch latency with Prometheus and Grafana.
+### Pipelines
 
-<p align="center">
-  <img src="docs/images/architecture-proposed.png" alt="Proposed architecture" width="100%"/>
-</p>
+Each pipeline inside the platform, drawn on its own. Numbers on the arrows are the order of the steps.
+
+**Serving: one basket change.** The storefront posts the item to `/cart/add` (Redis hash `cart:session:{id}`, TTL 3600 s), then calls `/recommend/cart`, `/recommend/user` and `/recommend/hybrid` in parallel. Cart suggestions sum FP-Growth rule confidences per basket item; user suggestions come from `ncf:user:{id}` or an on-the-fly NCF pass; hybrid blends them 0.6 / 0.4. Without Redis the API serves from `rules.json` and in-memory carts.
+
+<p align="center"><img src="docs/images/pipeline-serving.png" alt="Serving pipeline" width="80%"/></p>
+
+**Streaming: events into the cart store.** `kaggle_stream_producer` replays real invoices as `view → add_to_cart → purchase` funnels (plus 0–3 abandoned items) to `ecom.events.raw`, keyed by `user_id`. `cart_session_consumer` writes recent views (last 20, 7 days), live carts (TTL 3600 s) and purchase history (last 50) to Redis.
+
+<p align="center"><img src="docs/images/pipeline-streaming.png" alt="Streaming pipeline" width="100%"/></p>
+
+**Daily lakehouse ELT** (`daily_lakehouse_elt_pipeline`, 01:00). Validate the raw data, run dbt staging (pandas fallback when dbt or Postgres is unavailable), build the `transaction_fpgrowth` and `user_item_dl` marts, gate on data quality (≥ 1000 baskets, no nulls, no single-item baskets) and export CSVs for the notebooks.
+
+<p align="center"><img src="docs/images/pipeline-elt.png" alt="Daily ELT pipeline" width="80%"/></p>
+
+**Weekly retrain & feature store sync** (`retrain_hybrid_recommender_pipeline`, Sunday 02:00). Check the lakehouse, mine FP-Growth rules (support 0.01, confidence 0.20, lift 1.0) and train NCF (64-d embeddings, 2:1 negative sampling) in parallel, sync both to Redis with pipelined `SET`, then probe `/health`.
+
+<p align="center"><img src="docs/images/pipeline-training.png" alt="Weekly retrain pipeline" width="100%"/></p>
+
+**CI/CD** (`infra/Jenkinsfile`). Checkout, lint Python and build the web app in parallel, run pytest, gate on the model artifacts, optionally retrain, build images, scan with Trivy, deploy to docker compose (staging) or Kubernetes (production), then probe `/health`.
+
+<p align="center"><img src="docs/images/pipeline-cicd.png" alt="CI/CD pipeline" width="100%"/></p>
 
 ### 🔄 End-to-End Data Flow
 
@@ -348,7 +366,18 @@ npm run dev
 npm run build
 ```
 
-<p align="center"><img src="docs/images/storefront.png" alt="Storefront with the live packing slip" width="100%"/></p>
+### Using the storefront
+
+| | |
+|---|---|
+| ![Storefront](docs/images/ui-storefront.png) | ![Bought together](docs/images/ui-bought-together.png) |
+| **Home.** The packing slip shows the basket and ranked additions; the header shows API status, the customer and the basket | **Bought together.** FP-Growth suggestions for the current basket, with the triggering item, rule score and lift |
+| ![For this customer](docs/images/ui-for-customer.png) | ![Catalogue](docs/images/ui-catalogue.png) |
+| **For this customer.** NCF picks for the selected customer; switch customers in the header to see them change | **Catalogue.** Best sellers with real stock codes, median prices and order counts; filter by category or search |
+| ![Basket](docs/images/ui-basket.png) | ![Event log](docs/images/ui-event-log.png) |
+| **Basket.** Change quantities, clear or place the order; each change re-ranks the slip | **Event log.** Every call the page made to the API and how long the recommendation took |
+
+<p align="center"><img src="docs/images/ui-mobile.png" alt="Storefront on a phone" width="30%"/></p>
 
 Production multi-stage Docker container is also ready:
 ```bash
@@ -413,12 +442,12 @@ kubectl get pods -n recsys-platform
 
 ## 14. Diagrams-as-Code
 
-Both diagrams are code ([mingrammer/diagrams](https://github.com/mingrammer/diagrams)) rendered in an Excalidraw style: Virgil font, hachure-filled groups and hand-drawn outlines.
+All diagrams are code ([mingrammer/diagrams](https://github.com/mingrammer/diagrams)) redrawn in Excalidraw style with [rough.js](https://roughjs.com) (the library Excalidraw draws with): Virgil font, hachure-filled groups, hand-drawn outlines and open arrowheads. Each component is one icon.
 ```bash
 pip install diagrams playwright   # Graphviz on PATH; Chromium or rsvg-convert for PNG
 python docs/architecture/architecture.py
 ```
-It writes `docs/images/architecture.{svg,png}` (today) and `docs/images/architecture-proposed.{svg,png}`. Install the [Virgil font](https://github.com/excalidraw/virgil) for the hand-drawn labels; the script embeds it in the SVG.
+It writes `docs/images/architecture.{svg,png}` and one `docs/images/pipeline-*.{svg,png}` per pipeline. Install the [Virgil font](https://github.com/excalidraw/virgil) for the hand-drawn labels; the script embeds it in the SVG.
 
 ---
 
