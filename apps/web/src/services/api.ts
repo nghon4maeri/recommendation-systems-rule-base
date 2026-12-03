@@ -1,246 +1,144 @@
 // filepath: apps/web/src/services/api.ts
-import { CATALOG_PRODUCTS, getProductByStockCode } from '../data/mockProducts';
-import type { HybridRecommendationResponse, RecommendationItem } from '../types';
+//
+// Client for the FastAPI gateway (apps/api/main.py). Field names follow apps/api/schemas.py.
+// When the API is unreachable, recommendations fall back to the real FP-Growth rules and
+// NCF picks exported into src/data/catalog.ts, and the response says so (origin: 'offline').
 
+import { CUSTOMERS, OFFLINE_RULES } from '../data/catalog';
+import { productFor } from '../lib/catalog';
+import type { CartLine, Recommendation, RecommendationSet, ServiceHealth } from '../types';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+const TOP_K = 6;
+const DEFAULT_ALPHA = 0.6; // backend default: weight of the cart signal in the hybrid blend
 
-// Built-in FP-Growth rules directly mined from 805k Lakehouse dataset
-const FALLBACK_RULES: Record<string, Array<{ consequent: string; confidence: number; lift: number }>> = {
-  '85099B': [
-    { consequent: '85099F', confidence: 0.68, lift: 5.42 },
-    { consequent: '20725', confidence: 0.54, lift: 4.15 },
-    { consequent: '22382', confidence: 0.48, lift: 3.88 },
-  ],
-  '85099F': [
-    { consequent: '85099B', confidence: 0.72, lift: 5.42 },
-    { consequent: '20725', confidence: 0.51, lift: 3.92 },
-  ],
-  '20725': [
-    { consequent: '20727', confidence: 0.75, lift: 7.34 },
-    { consequent: '20728', confidence: 0.69, lift: 6.81 },
-    { consequent: '22382', confidence: 0.62, lift: 5.95 },
-  ],
-  '20727': [
-    { consequent: '20725', confidence: 0.76, lift: 7.34 },
-    { consequent: '20728', confidence: 0.71, lift: 6.95 },
-  ],
-  '20728': [
-    { consequent: '20725', confidence: 0.73, lift: 6.81 },
-    { consequent: '20727', confidence: 0.70, lift: 6.95 },
-  ],
-  '22423': [
-    { consequent: '22720', confidence: 0.58, lift: 4.82 },
-    { consequent: '21212', confidence: 0.49, lift: 3.65 },
-    { consequent: '85123A', confidence: 0.44, lift: 2.91 },
-  ],
-  '85123A': [
-    { consequent: '22423', confidence: 0.45, lift: 2.91 },
-    { consequent: '47566', confidence: 0.38, lift: 2.45 },
-  ],
-};
-
-export interface HealthStatus {
-  status: string;
-  redis_connected: boolean;
-  model_ready: boolean;
-  version?: string;
-  error?: string;
+interface ApiRecommendation {
+  item_name: string;
+  score: number;
+  type?: string;
+  lift?: number | null;
+  triggered_by?: string | null;
 }
 
-export async function checkBackendHealth(): Promise<HealthStatus> {
+interface ApiHybridItem {
+  item_name: string;
+  combined_score: number;
+}
+
+async function getJson<T>(path: string, init?: RequestInit, timeoutMs = 2500): Promise<T> {
+  const res = await fetch(`${API_BASE_URL}${path}`, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+  if (!res.ok) throw new Error(`HTTP ${res.status} on ${path}`);
+  return res.json() as Promise<T>;
+}
+
+export async function checkHealth(): Promise<ServiceHealth> {
   try {
-    const res = await fetch(`${API_BASE_URL}/health`, { signal: AbortSignal.timeout(2000) });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = await res.json();
-    return {
-      status: 'online',
-      redis_connected: data.redis_connected ?? true,
-      model_ready: data.model_ready ?? true,
-      version: data.service ?? 'Hybrid-RS-v1.0',
-    };
-  } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err);
-    return {
-      status: 'offline',
-      redis_connected: false,
-      model_ready: false,
-      error: msg,
-    };
+    const data = await getJson<{ status: string; redis_connected: boolean; ncf_model_loaded: boolean }>('/health', undefined, 2000);
+    return { online: true, redis: data.redis_connected, model: data.ncf_model_loaded };
+  } catch {
+    return { online: false, redis: false, model: false };
   }
 }
 
-export async function addCartItem(sessionId: string, stockCode: string, quantity: number = 1): Promise<{ success: boolean; latencyMs: number }> {
-  const start = performance.now();
+export async function addCartItem(sessionId: string, userId: string, line: CartLine): Promise<boolean> {
   try {
-    const res = await fetch(`${API_BASE_URL}/cart/add`, {
+    await getJson('/cart/add', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ session_id: sessionId, stock_code: stockCode, quantity }),
-      signal: AbortSignal.timeout(3000),
-    });
-    const latency = Math.round(performance.now() - start);
-    return { success: res.ok, latencyMs: latency };
+      body: JSON.stringify({
+        session_id: sessionId,
+        user_id: Number(userId),
+        item_id: line.product.code || line.product.key,
+        item_name: line.product.key, // rule keys are lower-cased descriptions
+        price: line.product.price,
+        quantity: line.quantity,
+      }),
+    }, 3000);
+    return true;
   } catch {
-    const latency = Math.round(performance.now() - start);
-    return { success: false, latencyMs: latency };
+    return false;
   }
 }
 
-export async function fetchHybridRecommendations(
+function blend(cart: Recommendation[], user: Recommendation[], alpha: number): Recommendation[] {
+  const merged = new Map<string, Recommendation>();
+  for (const r of cart) merged.set(r.product.key, { ...r, source: 'hybrid', score: r.score * alpha });
+  for (const r of user) {
+    const prev = merged.get(r.product.key);
+    if (prev) prev.score += r.score * (1 - alpha);
+    else merged.set(r.product.key, { ...r, source: 'hybrid', score: r.score * (1 - alpha) });
+  }
+  return [...merged.values()].sort((a, b) => b.score - a.score).slice(0, TOP_K);
+}
+
+function offlineRecommendations(userId: string, cart: CartLine[]): Omit<RecommendationSet, 'latencyMs' | 'origin'> {
+  const inCart = new Set(cart.map((l) => l.product.key));
+  const scores = new Map<string, Recommendation>();
+
+  // Same scoring as HybridRecommenderService.recommend_for_cart: confidences add up across cart items
+  for (const line of cart) {
+    for (const rule of OFFLINE_RULES[line.product.key] ?? []) {
+      if (inCart.has(rule.item)) continue;
+      const prev = scores.get(rule.item);
+      if (prev) prev.score += rule.confidence;
+      else
+        scores.set(rule.item, {
+          product: productFor(rule.item),
+          score: rule.confidence,
+          confidence: rule.confidence,
+          lift: rule.lift,
+          triggeredBy: line.product.key,
+          source: 'fp-growth',
+        });
+    }
+  }
+  const boughtTogether = [...scores.values()].sort((a, b) => b.score - a.score).slice(0, TOP_K);
+
+  const customer = CUSTOMERS.find((c) => c.id === userId);
+  const forCustomer: Recommendation[] = (customer?.picks ?? [])
+    .filter((p) => !inCart.has(p.item))
+    .slice(0, TOP_K)
+    .map((p) => ({ product: productFor(p.item), score: p.score, source: 'ncf' }));
+
+  return { boughtTogether, forCustomer, hybrid: blend(boughtTogether, forCustomer, DEFAULT_ALPHA) };
+}
+
+export async function fetchRecommendations(
   sessionId: string,
-  userId?: string,
-  currentCartCodes: string[] = []
-): Promise<HybridRecommendationResponse> {
+  userId: string,
+  cart: CartLine[],
+): Promise<RecommendationSet> {
   const start = performance.now();
   try {
-    const params = new URLSearchParams({ session_id: sessionId, top_k: '6' });
-    if (userId && userId !== 'guest') {
-      params.append('user_id', userId);
-    }
-    const res = await fetch(`${API_BASE_URL}/recommend/hybrid?${params.toString()}`, {
-      signal: AbortSignal.timeout(2500),
-    });
+    const [cartRes, userRes, hybridRes] = await Promise.all([
+      getJson<{ recommendations: ApiRecommendation[] }>(`/recommend/cart/${encodeURIComponent(sessionId)}?top_k=${TOP_K}`),
+      getJson<{ recommendations: ApiRecommendation[] }>(`/recommend/user/${encodeURIComponent(userId)}?top_k=${TOP_K}`),
+      getJson<{ recommendations: ApiHybridItem[]; latency_ms: number }>(
+        `/recommend/hybrid?user_id=${encodeURIComponent(userId)}&session_id=${encodeURIComponent(sessionId)}&top_k=${TOP_K}&alpha=${DEFAULT_ALPHA}`,
+      ),
+    ]);
 
-    if (res.ok) {
-      const data = await res.json();
-      const latency = Math.round(performance.now() - start);
-      return {
-        session_id: data.session_id,
-        user_id: data.user_id,
-        cart_recommendations: (data.cart_recommendations || []).map((r: any) => formatRecItem(r, 'FP-Growth')),
-        user_recommendations: (data.user_recommendations || []).map((r: any) => formatRecItem(r, 'NCF')),
-        hybrid_ranked: (data.hybrid_ranked || []).map((r: any, idx: number) => ({
-          ...formatRecItem(r, 'Hybrid'),
-          rank: idx + 1,
-        })),
-        serving_latency_ms: data.serving_latency_ms ?? latency,
-        source: 'FastAPI Serving Gateway & Redis Cluster',
-      };
-    }
+    const boughtTogether: Recommendation[] = cartRes.recommendations.map((r) => ({
+      product: productFor(r.item_name),
+      score: r.score,
+      lift: r.lift ?? undefined,
+      triggeredBy: r.triggered_by ?? undefined,
+      source: 'fp-growth',
+    }));
+    const forCustomer: Recommendation[] = userRes.recommendations.map((r) => ({
+      product: productFor(r.item_name),
+      score: r.score,
+      source: 'ncf',
+    }));
+    const facts = new Map([...boughtTogether, ...forCustomer].map((r) => [r.product.key, r]));
+    const hybrid: Recommendation[] = hybridRes.recommendations.map((r) => ({
+      ...(facts.get(r.item_name.toLowerCase()) ?? { product: productFor(r.item_name) }),
+      score: r.combined_score,
+      source: 'hybrid',
+    }));
+
+    return { boughtTogether, forCustomer, hybrid, latencyMs: performance.now() - start, origin: 'api' };
   } catch {
-    // Graceful fallback to client-side rule inference
+    return { ...offlineRecommendations(userId, cart), latencyMs: performance.now() - start, origin: 'offline' };
   }
-
-  // Client-side fallback engine using actual Lakehouse association rules
-  return simulateHybridRecommendations(sessionId, userId, currentCartCodes, performance.now() - start);
-}
-
-function formatRecItem(item: any, defaultModel: 'FP-Growth' | 'NCF' | 'Hybrid'): RecommendationItem {
-  const prod = getProductByStockCode(item.stock_code);
-  return {
-    stock_code: item.stock_code,
-    description: item.description || prod?.name || 'Complementary Product',
-    score: item.score ?? 0.85,
-    model_type: item.model_type || defaultModel,
-    confidence: item.confidence,
-    lift: item.lift,
-    match_reason: item.match_reason || (defaultModel === 'FP-Growth' ? 'Frequently Bought Together' : 'Personalized Affinity'),
-    price: prod?.price ?? 2.99,
-  };
-}
-
-function simulateHybridRecommendations(
-  sessionId: string,
-  userId: string | undefined,
-  cartCodes: string[],
-  baseDurationMs: number
-): HybridRecommendationResponse {
-  const cartRecs: RecommendationItem[] = [];
-  const candidateScores: Record<string, { confidence: number; lift: number; count: number }> = {};
-
-  // 1. FP-Growth Co-Purchase Mining
-  for (const code of cartCodes) {
-    const rules = FALLBACK_RULES[code] || [];
-    for (const rule of rules) {
-      if (!cartCodes.includes(rule.consequent)) {
-        if (!candidateScores[rule.consequent]) {
-          candidateScores[rule.consequent] = { confidence: rule.confidence, lift: rule.lift, count: 1 };
-        } else {
-          candidateScores[rule.consequent].confidence = Math.max(candidateScores[rule.consequent].confidence, rule.confidence);
-          candidateScores[rule.consequent].lift += rule.lift;
-          candidateScores[rule.consequent].count += 1;
-        }
-      }
-    }
-  }
-
-  for (const [code, info] of Object.entries(candidateScores)) {
-    const prod = getProductByStockCode(code);
-    cartRecs.push({
-      stock_code: code,
-      description: prod?.name || `Product ${code}`,
-      score: Math.min(0.99, info.confidence * 0.9),
-      model_type: 'FP-Growth',
-      confidence: info.confidence,
-      lift: Number(info.lift.toFixed(2)),
-      match_reason: `Co-purchased with current cart item (Lift ${info.lift.toFixed(1)}x)`,
-      price: prod?.price ?? 1.95,
-    });
-  }
-
-  cartRecs.sort((a, b) => (b.lift ?? 0) - (a.lift ?? 0));
-
-  // 2. NCF Deep Learning Personalized Candidates
-  const userRecs: RecommendationItem[] = [];
-  const candidatesPool = CATALOG_PRODUCTS.filter((p) => !cartCodes.includes(p.stockCode));
-
-  let seed = 42;
-  if (userId && userId !== 'guest') {
-    seed = parseInt(userId, 10) || 42;
-  }
-
-  candidatesPool.slice(0, 5).forEach((p, idx) => {
-    const pseudoScore = Number((0.75 + ((seed * (idx + 1)) % 23) / 100).toFixed(3));
-    userRecs.push({
-      stock_code: p.stockCode,
-      description: p.name,
-      score: pseudoScore,
-      model_type: 'NCF',
-      match_reason: userId && userId !== 'guest' ? `Neural Latent Match (User ${userId})` : 'Popular Trending Item',
-      price: p.price,
-    });
-  });
-  userRecs.sort((a, b) => b.score - a.score);
-
-  // 3. Hybrid Ensemble
-  const hybridMap: Map<string, RecommendationItem> = new Map();
-  // Cart recs have priority 0.65
-  cartRecs.forEach((r) => {
-    hybridMap.set(r.stock_code, {
-      ...r,
-      model_type: 'Hybrid',
-      score: Number(((r.score * 0.65) + 0.3).toFixed(3)),
-    });
-  });
-
-  // User recs blend in with 0.35 weight
-  userRecs.forEach((r) => {
-    if (hybridMap.has(r.stock_code)) {
-      const existing = hybridMap.get(r.stock_code)!;
-      existing.score = Number(((existing.score * 0.65) + (r.score * 0.35)).toFixed(3));
-      existing.match_reason = `Dual High Affinity (FP-Growth Lift + NCF Latent Score)`;
-    } else {
-      hybridMap.set(r.stock_code, {
-        ...r,
-        model_type: 'Hybrid',
-        score: Number((r.score * 0.8).toFixed(3)),
-      });
-    }
-  });
-
-  const hybridRanked = Array.from(hybridMap.values())
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 6)
-    .map((item, idx) => ({ ...item, rank: idx + 1 }));
-
-  return {
-    session_id: sessionId,
-    user_id: userId,
-    cart_recommendations: cartRecs.slice(0, 4),
-    user_recommendations: userRecs.slice(0, 4),
-    hybrid_ranked: hybridRanked,
-    serving_latency_ms: Math.max(1, Math.round(baseDurationMs + 2.4)),
-    source: 'In-Memory Feature Store Engine (Sub-5ms Guaranteed)',
-  };
 }

@@ -1,37 +1,143 @@
+/* filepath: apps/web/src/index.css */
+@import "@fontsource/instrument-sans/400.css";
+@import "@fontsource/instrument-sans/500.css";
+@import "@fontsource/instrument-sans/600.css";
+@import "@fontsource/ibm-plex-mono/400.css";
+@import "@fontsource/ibm-plex-mono/500.css";
 @import "tailwindcss";
 
+/*
+ * Direction: a UK giftware wholesaler's stockroom. Warm paper neutrals, one postbox red
+ * accent taken from the "red retrospot" prints the dataset is full of, stock-code tags
+ * set in mono as the signature detail.
+ */
+@theme {
+  --font-sans: "Instrument Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-page: #f7f4ee;
+  --color-card: #fdfbf7;
+  --color-raised: #efe9df;
+  --color-kraft: #e8dcc6;
+  --color-ink: #1f1b16;
+  --color-ink-2: #5e554a;
+  --color-ink-3: #7b7266;
+  --color-line: rgb(31 27 22 / 0.09);
+  --color-line-strong: rgb(31 27 22 / 0.16);
+
+  --color-accent: #b3322a;
+  --color-accent-soft: #f4e3df;
+  --color-positive: #2f7a4b;
+
+  --radius-control: 8px;
+  --radius-card: 14px;
+  --radius-panel: 18px;
+
+  --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
+
+  --shadow-raise: 0 1px 2px rgb(31 27 22 / 0.05);
+  --shadow-float: 0 8px 24px rgb(31 27 22 / 0.08);
+}
+
 @layer base {
-  :root {
-    --aws-dark-navy: #131921;
-    --aws-navy: #232f3e;
-    --aws-orange: #ff9900;
-    --aws-orange-hover: #fa8900;
-    --aws-blue-accent: #007185;
-    --aws-light-bg: #f8f9fa;
+  html {
+    color-scheme: light;
   }
 
   body {
-    background-color: #f3f4f6;
-    color: #1f2937;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
     margin: 0;
-    padding: 0;
-    overflow-x: hidden;
+    background: var(--color-page);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-size: 15px;
+    line-height: 22px;
+    -webkit-font-smoothing: antialiased;
+    font-feature-settings: "tnum" 1;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+    border-radius: 6px;
+  }
+
+  button {
+    cursor: pointer;
+  }
+
+  button:disabled {
+    cursor: default;
   }
 }
 
-/* Custom scrollbars for dashboard widgets */
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+@layer components {
+  /* Stock-code tag: the signature detail, like a printed stockroom label */
+  .stock-tag {
+    display: inline-flex;
+    align-items: center;
+    height: 20px;
+    padding: 0 6px;
+    border-radius: 4px;
+    border: 1px dashed var(--color-line-strong);
+    background: var(--color-card);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    line-height: 16px;
+    letter-spacing: 0.01em;
+    color: var(--color-ink-2);
+    white-space: nowrap;
+  }
+
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    height: 36px;
+    padding: 0 16px;
+    border-radius: var(--radius-control);
+    font-size: 14px;
+    font-weight: 500;
+    transition: background-color 150ms var(--ease-out-soft), border-color 150ms var(--ease-out-soft),
+      color 150ms var(--ease-out-soft);
+  }
+
+  .btn-primary {
+    background: var(--color-ink);
+    color: #fdfbf7;
+  }
+  .btn-primary:hover {
+    background: #342e26;
+  }
+
+  .btn-secondary {
+    background: var(--color-card);
+    color: var(--color-ink);
+    border: 1px solid var(--color-line-strong);
+  }
+  .btn-secondary:hover {
+    background: var(--color-raised);
+  }
+
+  .btn-ghost {
+    color: var(--color-ink-2);
+  }
+  .btn-ghost:hover {
+    background: var(--color-raised);
+    color: var(--color-ink);
+  }
+
+  .btn-lg {
+    height: 44px;
+    padding: 0 20px;
+  }
 }
-::-webkit-scrollbar-track {
-  background: #f1f1f1;
-}
-::-webkit-scrollbar-thumb {
-  background: #c5cbd5;
-  border-radius: 3px;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: #9aa5b5;
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0ms !important;
+    scroll-behavior: auto !important;
+  }
 }

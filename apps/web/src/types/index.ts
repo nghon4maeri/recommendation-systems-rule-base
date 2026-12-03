@@ -1,49 +1,93 @@
 // filepath: apps/web/src/types/index.ts
-export interface Product {
-  stockCode: string;
-  name: string;
-  category: string;
-  price: number;
-  rating: number;
-  reviewCount: number;
-  imageUrl?: string;
-  description: string;
+
+export type SwatchPattern =
+  | 'dots'
+  | 'crosses'
+  | 'stars'
+  | 'checks'
+  | 'flowers'
+  | 'leaves'
+  | 'stripes'
+  | 'bunting'
+  | 'hearts'
+  | 'plain';
+
+export interface Swatch {
+  pattern: SwatchPattern;
+  ink: string;
+  ground: string;
 }
 
-export interface CartItem {
+/** Facts about one product, taken from data/online_retail.csv. */
+export interface ItemFacts {
+  code: string;
+  name: string;
+  price: number;
+  orders: number;
+}
+
+export interface CatalogEntry {
+  /** Lower-cased dataset description: the key used by FP-Growth rules and the NCF model. */
+  key: string;
+  category: string;
+  swatch: Swatch;
+}
+
+export interface Product extends ItemFacts {
+  key: string;
+  category: string;
+  swatch: Swatch;
+}
+
+export interface OfflineRule {
+  item: string;
+  confidence: number;
+  lift: number;
+}
+
+export interface CustomerProfile {
+  id: string;
+  country: string;
+  orders: number;
+  picks: { item: string; score: number }[];
+}
+
+export interface CartLine {
   product: Product;
   quantity: number;
 }
 
-export interface RecommendationItem {
-  stock_code: string;
-  description?: string;
+export type RecommendationSource = 'fp-growth' | 'ncf' | 'hybrid';
+
+export interface Recommendation {
+  product: Product;
   score: number;
-  model_type: 'FP-Growth' | 'NCF' | 'Hybrid' | 'Cold-Start';
+  source: RecommendationSource;
   confidence?: number;
   lift?: number;
-  rank?: number;
-  match_reason?: string;
-  price?: number;
+  triggeredBy?: string;
 }
 
-export interface HybridRecommendationResponse {
-  session_id: string;
-  user_id?: string;
-  cart_recommendations: RecommendationItem[];
-  user_recommendations: RecommendationItem[];
-  hybrid_ranked: RecommendationItem[];
-  serving_latency_ms: number;
-  source: string;
-}
-
-export interface TelemetryLog {
-  id: string;
-  timestamp: string;
-  event: 'view' | 'add_to_cart' | 'purchase' | 'recommend_served' | 'cache_hit';
-  stockCode?: string;
-  sessionId: string;
-  userId?: string;
+export interface RecommendationSet {
+  boughtTogether: Recommendation[];
+  forCustomer: Recommendation[];
+  hybrid: Recommendation[];
   latencyMs: number;
-  details: string;
+  origin: 'api' | 'offline';
+}
+
+export interface ServiceHealth {
+  online: boolean;
+  redis: boolean;
+  model: boolean;
+}
+
+export type EventKind = 'add_to_cart' | 'remove_from_cart' | 'recommend' | 'checkout' | 'customer';
+
+export interface EventLogEntry {
+  id: string;
+  at: Date;
+  kind: EventKind;
+  detail: string;
+  latencyMs?: number;
 }

@@ -1,97 +1,48 @@
 // filepath: apps/web/src/components/ProductCard.tsx
-import React, { useState } from 'react';
-import { Star, Plus, Check, ShoppingBag } from 'lucide-react';
+import { motion } from 'motion/react';
+import { scale, spring } from '@animate-ui/react/utils/motion';
+import { Check, Plus } from 'lucide-react';
+import { formatCount, formatPrice } from '../lib/catalog';
 import type { Product } from '../types';
-
+import { Swatch } from './Swatch';
 
 interface ProductCardProps {
   product: Product;
-  onAddToCart: (product: Product) => void;
-  isInCart: boolean;
+  quantityInBasket: number;
+  onAdd: (product: Product) => void;
 }
 
-export const ProductCard: React.FC<ProductCardProps> = ({ product, onAddToCart, isInCart }) => {
-  const [isAdding, setIsAdding] = useState(false);
-
-  const handleAdd = () => {
-    setIsAdding(true);
-    onAddToCart(product);
-    setTimeout(() => setIsAdding(false), 600);
-  };
-
+export function ProductCard({ product, quantityInBasket, onAdd }: ProductCardProps) {
+  const inBasket = quantityInBasket > 0;
   return (
-    <div className="bg-white rounded-lg border border-gray-200 overflow-hidden shadow-sm hover:shadow-md transition-shadow flex flex-col justify-between group">
-      <div>
-        {/* Product Image */}
-        <div className="relative aspect-square w-full overflow-hidden bg-gray-100">
-          <img
-            src={product.imageUrl}
-            alt={product.name}
-            className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-300"
-            loading="lazy"
-          />
-          <div className="absolute top-2 left-2 bg-[#131921]/80 backdrop-blur-xs text-white text-[11px] font-mono px-2 py-0.5 rounded shadow">
-            #{product.stockCode}
-          </div>
-          <div className="absolute top-2 right-2 bg-amber-100 text-amber-800 text-[10px] font-semibold px-2 py-0.5 rounded-full uppercase tracking-wider">
-            {product.category}
-          </div>
-        </div>
-
-        {/* Product Details */}
-        <div className="p-4">
-          <h3 className="text-sm font-semibold text-gray-900 line-clamp-2 min-h-[40px] group-hover:text-blue-700 transition-colors">
-            {product.name}
-          </h3>
-
-          <p className="mt-1 text-xs text-gray-500 line-clamp-2">
-            {product.description}
-          </p>
-
-          {/* Ratings & Review Count */}
-          <div className="flex items-center gap-1.5 mt-2">
-            <div className="flex items-center text-amber-400">
-              <Star className="w-3.5 h-3.5 fill-current" />
-              <span className="text-xs font-bold text-gray-700 ml-1">{product.rating}</span>
-            </div>
-            <span className="text-[11px] text-gray-400">({product.reviewCount.toLocaleString()} ratings)</span>
-          </div>
-
-          {/* Pricing */}
-          <div className="mt-3 flex items-baseline gap-1">
-            <span className="text-xs text-gray-600 font-medium">£</span>
-            <span className="text-xl font-bold text-gray-900">{product.price.toFixed(2)}</span>
-            <span className="text-[11px] text-emerald-600 ml-1 font-medium">In Stock</span>
-          </div>
-        </div>
+    <article className="group flex flex-col overflow-hidden rounded-card border border-line bg-card transition-[border-color,box-shadow] duration-150 hover:border-line-strong hover:shadow-raise">
+      <div className="relative">
+        <Swatch swatch={product.swatch} className="aspect-[16/10] w-full" scale={1.5} />
+        <span className="stock-tag absolute top-3 left-3">{product.code}</span>
       </div>
 
-      {/* Action Footer */}
-      <div className="p-4 pt-0">
-        <button
-          onClick={handleAdd}
-          disabled={isAdding}
-          className={`w-full py-2 px-3 rounded-md text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer shadow-xs ${
-            isAdding || isInCart
-              ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
-              : 'bg-[#ffd814] hover:bg-[#f7ca00] text-gray-900 border border-[#fcd200]'
-          }`}
-        >
-          {isAdding ? (
-            <>
-              <Check className="w-4 h-4 animate-scale" /> Added to Session!
-            </>
-          ) : isInCart ? (
-            <>
-              <ShoppingBag className="w-4 h-4" /> Add More to Cart
-            </>
-          ) : (
-            <>
-              <Plus className="w-4 h-4" /> Add to Cart
-            </>
-          )}
-        </button>
+      <div className="flex flex-1 flex-col p-4">
+        <p className="text-[13px] leading-5 text-ink-3">{product.category}</p>
+        <h3 className="mt-1 text-[15px] leading-[22px] font-medium text-ink">{product.name}</h3>
+        <p className="mt-1 text-[13px] leading-5 text-ink-2">
+          In {formatCount(product.orders)} orders
+        </p>
+
+        <div className="mt-auto flex items-center justify-between pt-4">
+          <span className="font-mono text-[15px] text-ink tabular-nums">{formatPrice(product.price)}</span>
+          <motion.button
+            type="button"
+            onClick={() => onAdd(product)}
+            whileTap={{ scale: scale.press }}
+            transition={spring.press}
+            className="btn btn-secondary h-9"
+            aria-label={`Add ${product.name} to the basket`}
+          >
+            {inBasket ? <Check className="size-4" strokeWidth={1.5} /> : <Plus className="size-4" strokeWidth={1.5} />}
+            {inBasket ? `In basket · ${quantityInBasket}` : 'Add'}
+          </motion.button>
+        </div>
       </div>
-    </div>
+    </article>
   );
-};
+}

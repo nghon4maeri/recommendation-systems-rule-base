@@ -1,337 +1,287 @@
 // filepath: apps/web/src/App.tsx
-import { useState, useEffect, useMemo, useCallback } from 'react';
-import { Navbar } from './components/Navbar';
+import { AnimatePresence, motion } from 'motion/react';
+import { ReducedMotionConfig, spring, transition } from '@animate-ui/react/utils/motion';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { BasketSheet } from './components/BasketSheet';
+import { EventLogSheet } from './components/EventLogSheet';
+import { Header } from './components/Header';
+import { PackingSlip } from './components/PackingSlip';
 import { ProductCard } from './components/ProductCard';
-import { RecommendationSection } from './components/RecommendationSection';
-import { CartDrawer } from './components/CartDrawer';
-import { TelemetryDrawer } from './components/TelemetryDrawer';
-import { CATALOG_PRODUCTS, getProductByStockCode } from './data/mockProducts';
-import type { CartItem, HybridRecommendationResponse, Product, TelemetryLog } from './types';
-import { checkBackendHealth, fetchHybridRecommendations, addCartItem } from './services/api';
-import type { HealthStatus } from './services/api';
-import { Sparkles, Filter, ExternalLink, RefreshCw } from 'lucide-react';
+import { CUSTOMERS, DATASET } from './data/catalog';
+import { CATALOG_PRODUCTS, CATEGORIES, formatCount, productFor } from './lib/catalog';
+import { addCartItem, checkHealth, fetchRecommendations } from './services/api';
+import type { CartLine, EventKind, EventLogEntry, Product, RecommendationSet, ServiceHealth } from './types';
 
+const newSessionId = () => `sess_${Math.random().toString(36).slice(2, 8)}`;
 
 export function App() {
-  // Session & User Context
-  const [sessionId] = useState<string>(() => `sess_${Math.random().toString(36).substring(2, 8)}`);
-  const [currentUserId, setCurrentUserId] = useState<string>('13089');
-  
-  // Cart State (initialize with 1 item so FP-Growth recommendations display immediately)
-  const [cartItems, setCartItems] = useState<CartItem[]>(() => {
-    const initialProd = getProductByStockCode('85099B') || CATALOG_PRODUCTS[2];
-    return [{ product: initialProd, quantity: 1 }];
-  });
+  const [sessionId, setSessionId] = useState(newSessionId);
+  const [customerId, setCustomerId] = useState(CUSTOMERS[0].id);
+  const [lines, setLines] = useState<CartLine[]>(() => [{ product: productFor('lunch bag red retrospot'), quantity: 1 }]);
 
-  // UI States
-  const [isCartOpen, setIsCartOpen] = useState(false);
-  const [isTelemetryOpen, setIsTelemetryOpen] = useState(false);
-  const [searchTerm, setSearchTerm] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState('All Departments');
-  const [notification, setNotification] = useState<string | null>(null);
+  const [recs, setRecs] = useState<RecommendationSet | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [health, setHealth] = useState<ServiceHealth | null>(null);
+  const [events, setEvents] = useState<EventLogEntry[]>([]);
 
-  // Recommendations & Serving Metrics
-  const [recommendations, setRecommendations] = useState<HybridRecommendationResponse | null>(null);
-  const [servingLatency, setServingLatency] = useState<number>(2.4);
-  const [health, setHealth] = useState<HealthStatus>({ status: 'checking', redis_connected: false, model_ready: false });
-  const [isRecsLoading, setIsRecsLoading] = useState(false);
+  const [search, setSearch] = useState('');
+  const [category, setCategory] = useState('All');
+  const [basketOpen, setBasketOpen] = useState(false);
+  const [logOpen, setLogOpen] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const toastTimer = useRef<number | undefined>(undefined);
 
-  // Telemetry Audit Trail
-  const [telemetryLogs, setTelemetryLogs] = useState<TelemetryLog[]>([
-    {
-      id: 'init-1',
-      timestamp: new Date().toLocaleTimeString(),
-      event: 'cache_hit',
-      stockCode: '85099B',
-      sessionId: 'sess_init',
-      latencyMs: 1.8,
-      details: 'Redis Feature Store loaded session state and warm rule cache.',
-    },
-  ]);
-
-  const addTelemetryLog = useCallback((event: TelemetryLog['event'], details: string, stockCode?: string, latency = 2) => {
-    setTelemetryLogs((prev) => [
-      {
-        id: `log_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-        timestamp: new Date().toLocaleTimeString(),
-        event,
-        stockCode,
-        sessionId,
-        userId: currentUserId,
-        latencyMs: latency,
-        details,
-      },
-      ...prev.slice(0, 49),
-    ]);
-  }, [sessionId, currentUserId]);
-
-  const showToast = (message: string) => {
-    setNotification(message);
-    setTimeout(() => setNotification(null), 3500);
-  };
-
-  // Health check on mount
-  useEffect(() => {
-    checkBackendHealth().then((h) => setHealth(h));
+  const log = useCallback((kind: EventKind, detail: string, latencyMs?: number) => {
+    setEvents((prev) => [{ id: crypto.randomUUID(), at: new Date(), kind, detail, latencyMs }, ...prev].slice(0, 100));
   }, []);
 
-  // Compute recommendations whenever Cart or User changes
-  const refreshRecommendations = useCallback(async () => {
-    setIsRecsLoading(true);
-    const cartCodes = cartItems.map((item) => item.product.stockCode);
-    const start = performance.now();
-    const recs = await fetchHybridRecommendations(sessionId, currentUserId, cartCodes);
-    const duration = Math.round(performance.now() - start);
-
-    setRecommendations(recs);
-    setServingLatency(recs.serving_latency_ms || Math.max(1, duration));
-    setIsRecsLoading(false);
-
-    addTelemetryLog(
-      'recommend_served',
-      `Hybrid recommendation generated (${recs.hybrid_ranked.length} items ranked via FP-Growth & NCF).`,
-      undefined,
-      recs.serving_latency_ms || duration
-    );
-  }, [sessionId, currentUserId, cartItems, addTelemetryLog]);
+  const notify = useCallback((message: string) => {
+    setToast(message);
+    window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), 2400);
+  }, []);
 
   useEffect(() => {
-    refreshRecommendations();
-  }, [refreshRecommendations]);
+    checkHealth().then(setHealth);
+  }, []);
 
-  // Cart Handlers
-  const handleAddToCart = async (product: Product) => {
+  // Keep the API's Redis cart in step with this page. The API has no remove endpoint, so
+  // removals start a fresh session and replay the remaining lines into it.
+  const syncLines = useCallback(
+    async (sid: string, toSync: CartLine[]) => {
+      const results = await Promise.all(toSync.map((l) => addCartItem(sid, customerId, l)));
+      return results.every(Boolean);
+    },
+    [customerId],
+  );
+
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    const result = await fetchRecommendations(sessionId, customerId, lines);
+    setRecs(result);
+    setLoading(false);
+    log('recommend', `${result.hybrid.length} blended, ${result.boughtTogether.length} rules, ${result.forCustomer.length} NCF (${result.origin})`, result.latencyMs);
+  }, [sessionId, customerId, lines, log]);
+
+  const firstSync = useRef(false);
+  useEffect(() => {
+    if (firstSync.current) return;
+    firstSync.current = true;
+    syncLines(sessionId, lines).then(() => refresh());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const pendingRefresh = useRef(false);
+  useEffect(() => {
+    if (!pendingRefresh.current) return;
+    pendingRefresh.current = false;
+    refresh();
+  }, [lines, sessionId, customerId, refresh]);
+
+  const addProduct = async (product: Product) => {
+    const existing = lines.find((l) => l.product.key === product.key);
+    const line = { product, quantity: (existing?.quantity ?? 0) + 1 };
+    const next = existing ? lines.map((l) => (l.product.key === product.key ? line : l)) : [...lines, line];
     const start = performance.now();
-    setCartItems((prev) => {
-      const existing = prev.find((item) => item.product.stockCode === product.stockCode);
-      if (existing) {
-        return prev.map((item) =>
-          item.product.stockCode === product.stockCode
-            ? { ...item, quantity: item.quantity + 1 }
-            : item
-        );
-      }
-      return [...prev, { product, quantity: 1 }];
-    });
-
-    const elapsed = Math.round(performance.now() - start);
-    addTelemetryLog('add_to_cart', `Kafka producer emitted event: stockCode=${product.stockCode}, qty=1`, product.stockCode, elapsed);
-    showToast(`Added "${product.name}" to cart!`);
-
-    // Async sync with FastAPI/Redis
-    addCartItem(sessionId, product.stockCode, 1);
+    const ok = await addCartItem(sessionId, customerId, line);
+    log('add_to_cart', `${product.code || product.key} × ${line.quantity}${ok ? '' : ' (kept locally, API offline)'}`, performance.now() - start);
+    pendingRefresh.current = true;
+    setLines(next);
+    notify(`Added ${product.name}`);
   };
 
-  const handleUpdateQuantity = (stockCode: string, quantity: number) => {
-    if (quantity <= 0) {
-      handleRemoveItem(stockCode);
+  const setQuantity = async (key: string, quantity: number) => {
+    const target = lines.find((l) => l.product.key === key);
+    if (!target) return;
+    if (quantity > target.quantity) {
+      await addProduct(target.product);
       return;
     }
-    setCartItems((prev) =>
-      prev.map((item) => (item.product.stockCode === stockCode ? { ...item, quantity } : item))
+    const next = quantity <= 0 ? lines.filter((l) => l.product.key !== key) : lines.map((l) => (l.product.key === key ? { ...l, quantity } : l));
+    const sid = newSessionId();
+    await syncLines(sid, next);
+    log('remove_from_cart', `${target.product.code || key} → ${Math.max(0, quantity)}, session ${sid}`);
+    pendingRefresh.current = true;
+    setSessionId(sid);
+    setLines(next);
+  };
+
+  const clearBasket = () => {
+    const sid = newSessionId();
+    log('remove_from_cart', `Basket cleared, session ${sid}`);
+    pendingRefresh.current = true;
+    setSessionId(sid);
+    setLines([]);
+  };
+
+  const checkout = () => {
+    const units = lines.reduce((n, l) => n + l.quantity, 0);
+    log('checkout', `${units} units, ${lines.length} lines (demo order, not sent to Kafka)`);
+    clearBasket();
+    setBasketOpen(false);
+    notify('Order placed');
+  };
+
+  const changeCustomer = async (id: string) => {
+    const sid = newSessionId();
+    log('customer', `Switched to customer ${id}`);
+    await Promise.all(lines.map((l) => addCartItem(sid, id, l)));
+    pendingRefresh.current = true;
+    setSessionId(sid);
+    setCustomerId(id);
+  };
+
+  const quantities = useMemo(() => new Map(lines.map((l) => [l.product.key, l.quantity])), [lines]);
+  const units = lines.reduce((n, l) => n + l.quantity, 0);
+
+  const visible = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return CATALOG_PRODUCTS.filter(
+      (p) =>
+        (category === 'All' || p.category === category) &&
+        (!q || p.name.toLowerCase().includes(q) || p.code.toLowerCase().includes(q)),
     );
-  };
-
-  const handleRemoveItem = (stockCode: string) => {
-    setCartItems((prev) => prev.filter((item) => item.product.stockCode !== stockCode));
-    addTelemetryLog('view', `Item removed from active session cart: stockCode=${stockCode}`, stockCode, 1.2);
-  };
-
-  const handleClearCart = () => {
-    setCartItems([]);
-    showToast('Cart cleared.');
-  };
-
-  const handleCheckout = () => {
-    const totalQty = cartItems.reduce((acc, i) => acc + i.quantity, 0);
-    addTelemetryLog('purchase', `Kafka 'purchase' event published: ${totalQty} items bought. Ingesting to MinIO Lakehouse.`, undefined, 3.4);
-    showToast('🎉 Order simulated! Kafka purchase event sent to Lakehouse pipeline.');
-    setCartItems([]);
-    setIsCartOpen(false);
-  };
-
-  // Filter Catalog
-  const filteredProducts = useMemo(() => {
-    return CATALOG_PRODUCTS.filter((prod) => {
-      const matchesCategory =
-        selectedCategory === 'All Departments' || prod.category === selectedCategory;
-      const matchesSearch =
-        prod.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        prod.stockCode.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        prod.category.toLowerCase().includes(searchTerm.toLowerCase());
-      return matchesCategory && matchesSearch;
-    });
-  }, [searchTerm, selectedCategory]);
-
-  const cartTotal = useMemo(
-    () => cartItems.reduce((sum, item) => sum + item.product.price * item.quantity, 0),
-    [cartItems]
-  );
-  const cartCount = useMemo(
-    () => cartItems.reduce((sum, item) => sum + item.quantity, 0),
-    [cartItems]
-  );
-  const cartProductCodes = useMemo(
-    () => cartItems.map((i) => i.product.stockCode),
-    [cartItems]
-  );
+  }, [search, category]);
 
   return (
-    <div className="min-h-screen bg-[#eaeded] flex flex-col font-sans">
-      
-      {/* Toast Notification */}
-      {notification && (
-        <div className="fixed bottom-6 right-6 z-50 bg-[#131921] text-white px-4 py-3 rounded-lg shadow-xl border border-[#ff9900] flex items-center gap-2 animate-bounce">
-          <Sparkles className="w-4 h-4 text-[#ff9900]" />
-          <span className="text-xs font-semibold">{notification}</span>
-        </div>
-      )}
-
-      {/* Top Navbar */}
-      <Navbar
-        currentUserId={currentUserId}
-        onSelectUser={(uid) => {
-          setCurrentUserId(uid);
-          addTelemetryLog('view', `Switched active user profile to #${uid}. Recalculating NCF latent embeddings.`);
-        }}
-        cartCount={cartCount}
-        cartTotal={cartTotal}
-        onOpenCart={() => setIsCartOpen(true)}
-        onOpenTelemetry={() => setIsTelemetryOpen(true)}
-        health={health}
-        latencyMs={servingLatency}
-        searchTerm={searchTerm}
-        onSearchChange={setSearchTerm}
-        selectedCategory={selectedCategory}
-        onSelectCategory={setSelectedCategory}
-      />
-
-      {/* Hero / Banner Announcement */}
-      <div className="bg-gradient-to-r from-[#232f3e] via-[#1a232f] to-[#131921] text-white py-6 border-b border-gray-700">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div>
-            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-400 text-xs font-semibold mb-2">
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>Real-Time Hybrid Recommender (FP-Growth + PyTorch NCF)</span>
-            </div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
-              Production Streaming & Lakehouse E-Commerce Store
-            </h1>
-            <p className="text-xs sm:text-sm text-gray-300 mt-1 max-w-2xl">
-              Trained on 805k real Kaggle retail transactions with sub-5ms Redis serving, Kafka event ingestion, and Apache Airflow automated orchestration.
-            </p>
-          </div>
-
-          <div className="flex items-center gap-3">
-            <button
-              onClick={refreshRecommendations}
-              disabled={isRecsLoading}
-              className="px-3.5 py-2 bg-[#ff9900] hover:bg-[#fa8900] text-[#131921] font-bold text-xs rounded-md shadow-xs transition flex items-center gap-1.5 cursor-pointer"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${isRecsLoading ? 'animate-spin' : ''}`} />
-              <span>Recalculate Scores</span>
-            </button>
-            <button
-              onClick={() => setIsTelemetryOpen(true)}
-              className="px-3.5 py-2 bg-[#37475a] hover:bg-[#485769] text-white font-medium text-xs rounded-md transition flex items-center gap-1.5 cursor-pointer"
-            >
-              <ExternalLink className="w-3.5 h-3.5" />
-              <span>Architecture Telemetry</span>
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Main Content Area */}
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 flex-1 w-full space-y-8">
-        
-        {/* Real-time Recommendations Hub */}
-        <RecommendationSection
-          recommendations={recommendations}
-          onAddToCart={handleAddToCart}
-          cartProductCodes={cartProductCodes}
-          activeUserId={currentUserId}
+    <ReducedMotionConfig>
+      <div id="top" className="min-h-screen">
+        <Header
+          customerId={customerId}
+          onCustomerChange={changeCustomer}
+          search={search}
+          onSearchChange={setSearch}
+          basketCount={units}
+          onOpenBasket={() => setBasketOpen(true)}
+          onOpenLog={() => setLogOpen(true)}
+          health={health}
         />
 
-        {/* Product Catalog Section */}
-        <div>
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-gray-300 gap-2 mb-6">
-            <div>
-              <h2 className="text-xl font-bold text-gray-900">
-                Explore Lakehouse Catalog ({filteredProducts.length} items)
-              </h2>
-              <p className="text-xs text-gray-500 mt-0.5">
-                Add products below to witness instantaneous co-purchase basket rules triggering.
+        <main className="mx-auto max-w-[1440px] px-6 lg:px-8">
+          {/* Hero: copy on the left, the live packing slip as the product view */}
+          <motion.section
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={transition.reveal}
+            className="grid items-center gap-12 py-12 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:py-20"
+          >
+            <div className="max-w-xl">
+              <h1 className="text-[40px] leading-[1.06] font-medium tracking-[-0.02em] text-ink lg:text-[56px] lg:tracking-[-0.03em]">
+                What goes in the basket next
+              </h1>
+              <p className="mt-6 text-lg leading-[30px] text-ink-2">
+                Rules mined with FP-Growth from {formatCount(DATASET.invoices)} invoices of a UK giftware wholesaler, blended with an NCF
+                model of each customer&apos;s past orders. Add a product and the slip re-ranks.
               </p>
+              <div className="mt-8 flex flex-wrap gap-3">
+                <a href="#catalogue" className="btn btn-primary btn-lg">Browse the catalogue</a>
+                <button type="button" onClick={() => setLogOpen(true)} className="btn btn-secondary btn-lg">
+                  Event log
+                </button>
+              </div>
+              <dl className="mt-12 grid max-w-md grid-cols-3 gap-6 border-t border-line pt-6">
+                {[
+                  ['Order lines', DATASET.lines],
+                  ['Customers', DATASET.customers],
+                  ['Items with rules', DATASET.ruleItems],
+                ].map(([label, value]) => (
+                  <div key={label as string}>
+                    <dt className="text-[13px] leading-5 text-ink-3">{label}</dt>
+                    <dd className="mt-1 font-mono text-[17px] text-ink tabular-nums">{formatCount(value as number)}</dd>
+                  </div>
+                ))}
+              </dl>
             </div>
 
-            <div className="flex items-center gap-2 text-xs">
-              <Filter className="w-3.5 h-3.5 text-gray-500" />
-              <span className="text-gray-500">Department:</span>
-              <span className="font-semibold text-gray-800 bg-white px-2.5 py-1 rounded border border-gray-200">
-                {selectedCategory}
-              </span>
-            </div>
-          </div>
+            <PackingSlip
+              sessionId={sessionId}
+              customerId={customerId}
+              lines={lines}
+              recommendations={recs}
+              loading={loading}
+              onAdd={addProduct}
+            />
+          </motion.section>
 
-          {/* Products Grid */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
-            {filteredProducts.map((product) => (
-              <ProductCard
-                key={product.stockCode}
-                product={product}
-                onAddToCart={handleAddToCart}
-                isInCart={cartProductCodes.includes(product.stockCode)}
-              />
-            ))}
+          <section id="catalogue" aria-labelledby="catalogue-title" className="scroll-mt-20 border-t border-line py-12">
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+              <div>
+                <h2 id="catalogue-title" className="text-[28px] leading-[1.15] font-medium text-ink">Catalogue</h2>
+                <p className="mt-1 text-sm text-ink-2">
+                  {visible.length} of {CATALOG_PRODUCTS.length} best sellers from the dataset, priced at their median invoice price
+                </p>
+              </div>
+              <div role="group" aria-label="Filter by category" className="flex flex-wrap gap-1 rounded-control bg-raised p-1">
+                {CATEGORIES.map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => setCategory(c)}
+                    aria-pressed={category === c}
+                    className={`relative h-8 rounded-[6px] px-3 text-[13px] font-medium transition-colors duration-150 ${
+                      category === c ? 'text-ink' : 'text-ink-2 hover:text-ink'
+                    }`}
+                  >
+                    {category === c && (
+                      <motion.span
+                        layoutId="category-highlight"
+                        transition={spring.selection}
+                        className="absolute inset-0 rounded-[6px] bg-card shadow-raise ring-1 ring-line"
+                      />
+                    )}
+                    <span className="relative">{c}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {visible.length === 0 ? (
+              <p className="py-16 text-center text-sm text-ink-3">Nothing matches “{search}”</p>
+            ) : (
+              <div className="mt-8 grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                {visible.map((p) => (
+                  <ProductCard key={p.key} product={p} quantityInBasket={quantities.get(p.key) ?? 0} onAdd={addProduct} />
+                ))}
+              </div>
+            )}
+          </section>
+        </main>
+
+        <footer className="border-t border-line">
+          <div className="mx-auto flex max-w-[1440px] flex-col gap-2 px-6 py-8 text-[13px] text-ink-3 sm:flex-row sm:justify-between lg:px-8">
+            <span>Hybrid RS · data: UCI Online Retail, Dec 2010 to Dec 2011</span>
+            <span className="font-mono text-xs">FastAPI · Redis · Kafka · FP-Growth · PyTorch NCF</span>
           </div>
+        </footer>
+
+        <BasketSheet
+          open={basketOpen}
+          onClose={() => setBasketOpen(false)}
+          sessionId={sessionId}
+          lines={lines}
+          onQuantity={setQuantity}
+          onClear={clearBasket}
+          onCheckout={checkout}
+        />
+        <EventLogSheet open={logOpen} onClose={() => setLogOpen(false)} events={events} />
+
+        <div className="pointer-events-none fixed right-6 bottom-6 z-40" aria-live="polite">
+          <AnimatePresence>
+            {toast && (
+              <motion.div
+                key={toast}
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0, transition: spring.toast }}
+                exit={{ opacity: 0, transition: transition.dismiss }}
+                className="rounded-control bg-ink px-4 py-3 text-sm text-card shadow-float"
+              >
+                {toast}
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
-      </main>
-
-      {/* Footer */}
-      <footer className="bg-[#131921] text-gray-400 text-xs py-8 border-t border-gray-800 mt-12">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col md:flex-row items-center justify-between gap-4">
-          <div className="flex items-center gap-2">
-            <div className="bg-[#ff9900] text-[#131921] font-bold px-2 py-0.5 rounded text-xs">
-              ECOM RS
-            </div>
-            <span>Hybrid Recommender System (FP-Growth & NCF Lakehouse Architecture)</span>
-          </div>
-
-          <div className="flex items-center gap-6 text-gray-300">
-            <span>Kafka Ingestion</span>
-            <span>Redis Feature Store</span>
-            <span>PyTorch MLOps</span>
-            <span>FastAPI Serving</span>
-            <span>Jenkins CI/CD</span>
-          </div>
-        </div>
-      </footer>
-
-      {/* Modals / Drawers */}
-      <CartDrawer
-        isOpen={isCartOpen}
-        onClose={() => setIsCartOpen(false)}
-        items={cartItems}
-        sessionId={sessionId}
-        onUpdateQuantity={handleUpdateQuantity}
-        onRemoveItem={handleRemoveItem}
-        onClearCart={handleClearCart}
-        onCheckout={handleCheckout}
-      />
-
-      <TelemetryDrawer
-        isOpen={isTelemetryOpen}
-        onClose={() => setIsTelemetryOpen(false)}
-        logs={telemetryLogs}
-        latencyMs={servingLatency}
-        onEmitSimulatedEvent={(eventType) => {
-          const sampleProd = CATALOG_PRODUCTS[Math.floor(Math.random() * CATALOG_PRODUCTS.length)];
-          addTelemetryLog(eventType, `Simulated Kafka stream event triggered for #${sampleProd.stockCode}`, sampleProd.stockCode, 2.1);
-          showToast(`Stream event "${eventType}" sent to Kafka!`);
-        }}
-      />
-    </div>
+      </div>
+    </ReducedMotionConfig>
   );
 }
 
