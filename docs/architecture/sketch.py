@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import base64
 import mimetypes
+import os
 import re
 import shutil
 import subprocess
@@ -133,10 +134,10 @@ def _sketch_edges(svg: str) -> str:
 
 
 def _font_face() -> str:
-    """Embeds the Virgil font file when fontconfig can find it, so any renderer draws it."""
-    if not shutil.which("fc-match"):
-        return ""
-    found = subprocess.run(["fc-match", "-f", "%{file}", "Virgil 3 YOFF"], capture_output=True, text=True).stdout
+    """Embeds the Virgil font file (VIRGIL_FONT, else fontconfig), so any renderer draws it."""
+    found = os.environ.get("VIRGIL_FONT", "")
+    if not found and shutil.which("fc-match"):
+        found = subprocess.run(["fc-match", "-f", "%{file}", "Virgil 3 YOFF"], capture_output=True, text=True).stdout
     path = Path(found)
     if "virgil" not in path.name.lower() or not path.exists():
         print("Virgil font not found: labels fall back to a cursive font")
@@ -191,7 +192,10 @@ def _roughen_in_browser(sync_playwright, svg: str, svg_path: Path, png_path: Pat
     body = re.sub(r"<\?xml[^>]*>|<!DOCTYPE[^>]*>", "", svg)
     w = float(re.search(r'width="([\d.]+)pt"', body).group(1)) * 4 / 3
     h = float(re.search(r'height="([\d.]+)pt"', body).group(1)) * 4 / 3
-    browser_path = shutil.which("chromium-browser") or shutil.which("chromium") or shutil.which("google-chrome")
+    windows = [r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+               r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"]
+    browser_path = (shutil.which("chromium-browser") or shutil.which("chromium") or shutil.which("google-chrome")
+                    or next((p for p in windows if Path(p).exists()), None))
     with sync_playwright() as p:
         launch = {"executable_path": browser_path, "args": ["--no-sandbox"]} if browser_path else {}
         browser = p.chromium.launch(**launch)

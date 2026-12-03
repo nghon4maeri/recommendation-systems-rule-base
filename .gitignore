@@ -58,3 +58,5 @@ tools/
 pipelines/airflow/logs/
 pipelines/airflow/airflow.cfg
 pipelines/airflow/webserver_config.py
+# Diagram SVGs are intermediate output of docs/architecture/architecture.py; only the PNGs are kept
+docs/images/*.svg
