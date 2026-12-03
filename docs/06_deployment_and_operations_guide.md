@@ -28,7 +28,7 @@ docker compose -f infra/docker/docker-compose.yml up -d --build
 
 | Dịch Vụ | Địa Chỉ Truy Cập | Mục Đích |
 | :--- | :--- | :--- |
-| **React Storefront UI** | `http://localhost:3000` | Giao diện mua sắm Amazon / AWS Console & Telemetry Monitor |
+| **React Storefront UI** | `http://localhost:3000` | Storefront quà tặng với packing slip gợi ý trực tiếp & event log |
 | **FastAPI Serving Gateway** | `http://localhost:8000` | API phục vụ gợi ý độ trễ < 5ms |
 | **FastAPI Swagger Docs** | `http://localhost:8000/docs` | Tài liệu tương tác kiểm thử API |
 | **Kafka UI Dashboard** | `http://localhost:8085` | Giám sát Topics, Consumer Groups và độ lệch tin nhắn (Lag) |

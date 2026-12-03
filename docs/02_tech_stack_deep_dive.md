@@ -137,15 +137,16 @@ Client Request ➔ [FastAPI Middleware (đo latency)] ➔ [Pydantic Validation]
 ## 6. React 19 + TypeScript 6 + Tailwind CSS v4 (Modern Storefront UI)
 
 ### Để làm gì?
-Cung cấp giao diện cửa hàng thương mại điện tử hiện đại, sinh động, lấy cảm hứng từ Amazon và AWS Management Console, cho phép người dùng trải nghiệm thực tế khả năng gợi ý thời gian thực và theo dõi luồng dữ liệu phân tán.
+Cung cấp storefront cho cửa hàng quà tặng UK (dữ liệu UCI Online Retail), nơi người dùng thêm sản phẩm vào giỏ và thấy gợi ý FP-Growth, NCF và Hybrid được xếp hạng lại ngay lập tức từ FastAPI.
 
 ### Dùng như thế nào?
 - Đặt tại thư mục `apps/web/`, đóng gói bằng Vite 8 và phục vụ trong container bằng Nginx 1.27.
-- **Tính năng nổi bật:**
-  - `Navbar.tsx`: Tích hợp bộ chọn User ID giả lập để quan sát sự thay đổi ngay lập tức của mô hình NCF tương ứng với từng hồ sơ khách hàng.
-  - `RecommendationSection.tsx`: Cho phép chuyển đổi giữa 3 góc nhìn thuật toán (Hybrid, FP-Growth, NCF) kèm biểu đồ phần trăm tin cậy.
-  - `CartDrawer.tsx`: Giỏ hàng trượt hiển thị Session ID Redis và TTL 3600s.
-  - `TelemetryDrawer.tsx`: Bảng điều khiển giả lập bắn event Kafka trực tiếp và đo đạc độ trễ serving.
+- Thiết kế theo hướng "kho hàng sỉ": nền giấy ấm, một màu nhấn đỏ, Instrument Sans + IBM Plex Mono, hoạ tiết sản phẩm vẽ bằng code, nhãn StockCode dạng tem kho. Motion dùng `motion` + `@animate-ui/react` (Tabs highlight, SlidingNumber, spring khi nhấn, sheet trượt) và tôn trọng `prefers-reduced-motion`.
+- **Thành phần chính:**
+  - `Header.tsx`: tìm kiếm, chọn khách hàng thật trong dataset (để thấy NCF thay đổi), trạng thái API.
+  - `PackingSlip.tsx`: giỏ hàng + 3 tab gợi ý (Blended, Bought together, For this customer) với rule score, lift và độ trễ thật.
+  - `BasketSheet.tsx` / `EventLogSheet.tsx`: giỏ hàng (TTL 3600 s) và nhật ký các request đã gửi tới API.
+  - `services/api.ts`: map đúng schema của `apps/api/schemas.py`; khi API tắt thì dùng rule và NCF picks thật đã export trong `src/data/catalog.ts` (sinh bởi `scripts/build_catalog.py`).
 
 ### Pipeline ra sao?
 ```

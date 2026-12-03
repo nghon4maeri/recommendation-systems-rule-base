@@ -33,7 +33,13 @@ Originally developed as a local batch proof-of-concept running on static CSV fil
 ## 2. High-Level System Architecture
 
 <p align="center">
-  <img src="docs/images/architecture.png" alt="Enterprise Hybrid Recommender Platform Architecture" width="100%"/>
+  <img src="docs/images/architecture.png" alt="Hybrid RS architecture as the code runs today" width="100%"/>
+</p>
+
+Proposed next step (new parts dashed in red): publish UI events to Kafka, land them in MinIO through Kafka Connect, run dbt on DuckDB over the lakehouse, version models in MLflow and watch latency with Prometheus and Grafana.
+
+<p align="center">
+  <img src="docs/images/architecture-proposed.png" alt="Proposed architecture" width="100%"/>
 </p>
 
 ### 🔄 End-to-End Data Flow
@@ -41,13 +47,10 @@ Originally developed as a local batch proof-of-concept running on static CSV fil
 The distributed pipeline operates across 5 decoupled tiers:
 
 1. **Client & Presentation Layer (React 19 + TypeScript + Tailwind CSS)**:
-   - Customers and operators interact with the **Modern E-Commerce Storefront** (`:3000` / `:5173`) inspired by Amazon & AWS Console UX.
-   - Live **Slide-over Cart Drawer** syncs session state to Redis in real time with an active 3600-second sliding TTL.
-   - Dynamic **Hybrid Recommendation Hub** renders:
-     - *Frequently Bought Together*: FP-Growth association rules with real-time confidence and lift indicators.
-     - *Personalized For You*: PyTorch NCF neural network latent similarity scores per user profile.
-     - *Dual-Signal Hybrid View*: Real-time weighted ensemble with sub-5ms serving latency benchmark.
-   - Built-in **AWS CloudWatch Stream Telemetry Dashboard** monitors Kafka event rates (`view` $\rightarrow$ `cart` $\rightarrow$ `purchase`) and Redis feature store latencies.
+   - The **giftware storefront** (`:3000` / `:5173`) shows a live *packing slip*: the basket plus ranked additions in three tabs, *Blended* (hybrid), *Bought together* (FP-Growth, with rule score and lift) and *For this customer* (NCF).
+   - Every basket change is sent to `POST /cart/add`, which writes the Redis cart hash (3600-second TTL) that the FP-Growth lookup reads.
+   - Products, prices and order counts come from the dataset (`apps/web/scripts/build_catalog.py`); when the API is down the page falls back to the exported rules and NCF picks and says so.
+   - An **event log** sheet lists what the page sent and how long each recommendation took.
 
 
 2. **Real-Time Event Streaming & Serving (Sub-5ms)**:
@@ -135,7 +138,7 @@ recommendation-systems-rule-base/
 | **Workflow Orchestration** | Apache Airflow | Schedules daily Lakehouse ELT and weekly retraining pipelines with health checks. |
 | **MLOps & Registry** | MLflow | Tracks model hyperparameters, metrics (BCE loss), and artifact checkpoints. |
 | **Container & Cloud-Native** | Docker Compose, Kubernetes, Kustomize | Portable local dev environment and production-ready K8s manifests with HPA. |
-| **Frontend UI** | Streamlit | Interactive e-commerce user simulation and recommendation inspection dashboard. |
+| **Frontend UI** | React 19, Motion, Animate UI, Streamlit | Storefront with live recommendations (`apps/web`) and an operator dashboard (`apps/dashboard`). |
 
 ---
 
@@ -329,7 +332,7 @@ Content-Type: application/json
 
 ## 10. Modern React + TypeScript Storefront
 
-The user-facing storefront is crafted with React 19, TypeScript, and Tailwind CSS v4, drawing design inspiration from Amazon and the AWS Management Console:
+The storefront (React 19, TypeScript, Tailwind CSS v4, Motion with Animate UI primitives) is styled as a UK giftware stockroom: warm paper neutrals, one postbox-red accent, Instrument Sans with IBM Plex Mono, product prints drawn in code and stock-code tags. Regenerate its catalogue data after retraining with `python apps/web/scripts/build_catalog.py`.
 
 ```bash
 # Navigate to frontend directory
@@ -344,6 +347,8 @@ npm run dev
 # Or build production static assets
 npm run build
 ```
+
+<p align="center"><img src="docs/images/storefront.png" alt="Storefront with the live packing slip" width="100%"/></p>
 
 Production multi-stage Docker container is also ready:
 ```bash
@@ -408,11 +413,12 @@ kubectl get pods -n recsys-platform
 
 ## 14. Diagrams-as-Code
 
-The high-level architecture diagram is programmatically maintained using Python's `diagrams` library:
+Both diagrams are code ([mingrammer/diagrams](https://github.com/mingrammer/diagrams)) rendered in an Excalidraw style: Virgil font, hachure-filled groups and hand-drawn outlines.
 ```bash
-python docs/generate_architecture.py
+pip install diagrams playwright   # Graphviz on PATH; Chromium or rsvg-convert for PNG
+python docs/architecture/architecture.py
 ```
-This updates [docs/images/architecture.png](docs/images/architecture.png) and ensures system documentation never drifts from codebase reality.
+It writes `docs/images/architecture.{svg,png}` (today) and `docs/images/architecture-proposed.{svg,png}`. Install the [Virgil font](https://github.com/excalidraw/virgil) for the hand-drawn labels; the script embeds it in the SVG.
 
 ---
 
