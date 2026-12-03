@@ -17,7 +17,7 @@ import { Check, Plus } from 'lucide-react';
 import { useState } from 'react';
 import { formatPrice, productFor } from '../lib/catalog';
 import type { CartLine, Product, Recommendation, RecommendationSet } from '../types';
-import { Swatch } from './Swatch';
+import { ProductArt } from './ProductArt';
 
 type TabValue = 'hybrid' | 'together' | 'customer';
 
@@ -71,7 +71,7 @@ function RecommendationRow({
   return (
     <li className="grid grid-cols-[20px_44px_1fr_auto] items-center gap-3 py-3">
       <span className="font-mono text-xs text-ink-3 tabular-nums">{String(rank).padStart(2, '0')}</span>
-      <Swatch swatch={rec.product.swatch} className="size-11 rounded-[6px] ring-1 ring-line" scale={0.6} />
+      <ProductArt tight product={rec.product} className="size-11 overflow-hidden rounded-[6px] ring-1 ring-line" />
       <div className="min-w-0">
         <div className="flex items-center gap-2">
           <p className="truncate text-sm font-medium text-ink">{rec.product.name}</p>
@@ -163,7 +163,7 @@ export function PackingSlip({ sessionId, customerId, lines, recommendations, loa
                 transition={spring.reflow}
                 className="flex items-center gap-3 py-2"
               >
-                <Swatch swatch={line.product.swatch} className="size-7 shrink-0 rounded-[4px] ring-1 ring-line" scale={0.45} />
+                <ProductArt tight product={line.product} className="size-8 shrink-0 overflow-hidden rounded-[4px] ring-1 ring-line" />
                 <span className="min-w-0 flex-1 truncate text-sm text-ink">{line.product.name}</span>
                 <span className="font-mono text-[13px] text-ink-2 tabular-nums">
                   {line.quantity} × {formatPrice(line.product.price)}

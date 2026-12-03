@@ -5,7 +5,7 @@ import { Minus, Plus, Trash2 } from 'lucide-react';
 import { formatPrice } from '../lib/catalog';
 import type { CartLine } from '../types';
 import { Sheet } from './Sheet';
-import { Swatch } from './Swatch';
+import { ProductArt } from './ProductArt';
 
 interface BasketSheetProps {
   open: boolean;
@@ -66,7 +66,7 @@ export function BasketSheet({ open, onClose, sessionId, lines, onQuantity, onCle
                 transition={spring.reflow}
                 className="flex items-center gap-3 py-3"
               >
-                <Swatch swatch={line.product.swatch} className="size-12 shrink-0 rounded-[6px] ring-1 ring-line" scale={0.6} />
+                <ProductArt tight product={line.product} className="size-12 shrink-0 overflow-hidden rounded-[6px] ring-1 ring-line" />
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-medium text-ink">{line.product.name}</p>
                   <div className="mt-1 flex items-center gap-2">

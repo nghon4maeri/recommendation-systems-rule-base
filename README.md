@@ -373,11 +373,9 @@ npm run build
 | ![Storefront](docs/images/ui-storefront.png) | ![Bought together](docs/images/ui-bought-together.png) |
 | **Home.** The packing slip shows the basket and ranked additions; the header shows API status, the customer and the basket | **Bought together.** FP-Growth suggestions for the current basket, with the triggering item, rule score and lift |
 | ![For this customer](docs/images/ui-for-customer.png) | ![Catalogue](docs/images/ui-catalogue.png) |
-| **For this customer.** NCF picks for the selected customer; switch customers in the header to see them change | **Catalogue.** Best sellers with real stock codes, median prices and order counts; filter by category or search |
+| **For this customer.** NCF picks for the selected customer; switch customers in the header to see them change | **Catalogue.** Best sellers drawn in code in their real prints, with real stock codes, median prices and order counts |
 | ![Basket](docs/images/ui-basket.png) | ![Event log](docs/images/ui-event-log.png) |
 | **Basket.** Change quantities, clear or place the order; each change re-ranks the slip | **Event log.** Every call the page made to the API and how long the recommendation took |
-
-<p align="center"><img src="docs/images/ui-mobile.png" alt="Storefront on a phone" width="30%"/></p>
 
 Production multi-stage Docker container is also ready:
 ```bash

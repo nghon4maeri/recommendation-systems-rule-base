@@ -9,7 +9,7 @@ const svg = (body: string, size: number) =>
     `<svg xmlns='http://www.w3.org/2000/svg' width='${size}' height='${size}' viewBox='0 0 ${size} ${size}'>${body}</svg>`,
   )}")`;
 
-function patternImage({ pattern, ink }: SwatchSpec): { image: string; size: number } | null {
+export function patternImage({ pattern, ink }: SwatchSpec): { image: string; size: number } | null {
   switch (pattern) {
     case 'dots':
       return { size: 24, image: svg(`<circle cx='6' cy='6' r='3.4' fill='${ink}'/><circle cx='18' cy='18' r='3.4' fill='${ink}'/>`, 24) };

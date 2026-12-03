@@ -4,7 +4,7 @@ import { scale, spring } from '@animate-ui/react/utils/motion';
 import { Check, Plus } from 'lucide-react';
 import { formatCount, formatPrice } from '../lib/catalog';
 import type { Product } from '../types';
-import { Swatch } from './Swatch';
+import { ProductArt } from './ProductArt';
 
 interface ProductCardProps {
   product: Product;
@@ -17,7 +17,7 @@ export function ProductCard({ product, quantityInBasket, onAdd }: ProductCardPro
   return (
     <article className="group flex flex-col overflow-hidden rounded-card border border-line bg-card transition-[border-color,box-shadow] duration-150 hover:border-line-strong hover:shadow-raise">
       <div className="relative">
-        <Swatch swatch={product.swatch} className="aspect-[16/10] w-full" scale={1.5} />
+        <ProductArt product={product} className="aspect-[4/3] w-full" />
         <span className="stock-tag absolute top-3 left-3">{product.code}</span>
       </div>
 
